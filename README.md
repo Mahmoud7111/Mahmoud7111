@@ -33,7 +33,7 @@ I'm a junior who builds things for real people with real problems. I started wit
 - **[MIU Guide](https://github.com/Mahmoud7111/MIU-Guide)** — A redesign of the MIU university web portal, built around a proper design-token system. *React, Vite, CSS Modules, Framer Motion, React Router*
 - **[Portfolio](https://mahmoud7-dev.vercel.app/)** — Terminal-style personal site with an AI chatbot behind a rate-limited serverless proxy. *React 18, Vite, SCSS, Framer Motion, Groq API, Vercel*
 - **[E-Commerce Management System](https://github.com/Mahmoud7111/E-Commerce-Application)** — Desktop app with separate admin, seller and customer roles. *Java, JavaFX, OOP*
-- **Adaptive Language Learning Platform** `🚧 *In progress*` —An Adaptive learning app with levels, game-like lessons and AI-powered features. University Software Engineering team project.
+- **Adaptive Typing Learning Platform** `🚧 *In progress*` —An Adaptive learning app with levels, game-like lessons and AI-powered features. University Software Engineering team project.
 - **Padel Court Booking & Reminder System** `🚧 *In progress*` — Booking and reminder web app for a fictional padel club, built as a concept project to show what I can deliver to real clients.
 
 ---
