@@ -32,6 +32,15 @@ AVATAR_URL = (
     "643732302e676966"
 )
 OUT = pathlib.Path(__file__).resolve().parents[1] / "assets" / "profile.svg"
+ASSETS_DIR = OUT.parent
+
+# Clickable terminal keycap cards rendered to assets/link-*.svg and linked from README.md
+LINK_CARDS = [
+    ("link-portfolio.svg", "01", "PORTFOLIO", "mahmoud7-dev.vercel.app", "sage"),
+    ("link-linkedin.svg", "02", "LINKEDIN", "in/mahmoud7111", "sage"),
+    ("link-email.svg", "03", "EMAIL", "mahmoudsyd24@gmail.com", "brass"),
+    ("link-repos.svg", "04", "REPOS", "github.com/Mahmoud7111", "sage"),
+]
 
 # Matte charcoal-olive terminal palette (no neon gradients, no rainbow slop)
 BG = "#0d0f0e"
@@ -709,6 +718,41 @@ def render(data, portrait_uri):
     )
 
 
+def render_link_card(index, label, subtitle, accent, delay=0.0):
+    """Render a compact clickable terminal-style keycap SVG matching profile.svg."""
+    w, h = 208, 56
+    ac = BRASS if accent == "brass" else SAGE
+    css = (
+        ".fade{animation:fade .45s ease-out backwards}"
+        "@keyframes fade{from{opacity:0;transform:translateY(4px)}}"
+        "@media(prefers-reduced-motion:reduce){.fade{animation:none}}"
+    )
+    body = [
+        f'<g class="fade" style="animation-delay:{delay:.2f}s">',
+        rect(0.5, 0.5, w - 1, h - 1, BG, 5, f'stroke="{BORDER}" stroke-width="1"'),
+        rect(1, 1, w - 2, 18, SURFACE, 4),
+        rect(1, 14, w - 2, 5, SURFACE),
+        f'<path d="M1 19H{w - 1}" stroke="{BORDER}" stroke-width="1"/>',
+        # Crisp corner ticks matching the NEOFETCH portrait frame
+        f'<path d="M0 9V0H9 M{w - 9} 0H{w}V9 M0 {h - 9}V{h}H9 M{w - 9} {h}H{w}V{h - 9}" '
+        f'fill="none" stroke="{ac}" stroke-width="1.2"/>',
+        txt(f"{index} · {label}", 12, 13, 9.5, ac, 700),
+        txt("↗", w - 12, 13, 10, DIM, 400, "end"),
+        txt("$ ", 12, 41, 10.5, ac, 600),
+        txt(trunc(subtitle, 24), 26, 41, 10.5, INK, 400),
+        "</g>",
+    ]
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" '
+        f'viewBox="0 0 {w} {h}"><style>{css}</style>{"".join(body)}</svg>'
+    )
+
+
 if __name__ == "__main__":
-    OUT.parent.mkdir(exist_ok=True)
+    ASSETS_DIR.mkdir(exist_ok=True)
     OUT.write_text(render(fetch(), load_portrait()), encoding="utf-8")
+    for i, (fname, idx, label, sub, accent) in enumerate(LINK_CARDS):
+        (ASSETS_DIR / fname).write_text(
+            render_link_card(idx, label, sub, accent, delay=i * 0.06),
+            encoding="utf-8",
+        )
