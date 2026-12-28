@@ -4,9 +4,13 @@ Guidelines for AI coding agents working in this repository.
 
 ## Project Overview
 This is a GitHub profile README repository (`Mahmoud7111/Mahmoud7111`).
-- `scripts/build.py` generates `assets/profile.svg` (a **100% dynamic** Unix / ASCII `neofetch`-style terminal dossier) and 4 matching clickable link cards (`assets/link-*.svg`) using Python 3.12 stdlib only.
-- `.github/workflows/readme.yml` runs `scripts/build.py` every 6 hours (`0 */6 * * *`), on pushes to `scripts/**` or the workflow file, and via `workflow_dispatch`, then commits any changes to `assets/*.svg`.
-- `README.md` renders `assets/profile.svg` and wraps the 4 `assets/link-*.svg` cards in real clickable `<a href="...">` links (no duplicate banner GIF, no third-party badge walls).
+- `scripts/build.py` generates the split clickable Unix / ASCII `neofetch`-style dossier using Python 3.12 stdlib only:
+  - `assets/profile.svg` (header, wordmark, `01 · NEOFETCH`, `02 · ACTIVITY`, `03 · LANGUAGES & MATRIX`, `04` rule)
+  - `assets/repo-*.svg` (individual clickable pinned-repository cards, auto-linked into `README.md` between `<!-- PINNED_REPOS:START/END -->`)
+  - `assets/gitlog.svg` (`05 · GIT LOG` + footer)
+  - `assets/link-*.svg` (4 clickable contact keycap cards)
+- `.github/workflows/readme.yml` runs `scripts/build.py` every 6 hours (`0 */6 * * *`), on pushes to `scripts/**` or the workflow file, and via `workflow_dispatch`, then commits any changes to `assets/*.svg README.md`.
+- `README.md` wraps every SVG in a real `<a href="...">` link so clicking the dossier never redirects to a raw `blob/main/assets/*.svg` page.
 - `HOW_IT_WORKS.md` documents the architecture and common edits.
 - `.gitattributes` marks `assets/*.svg` as `merge=ours` to avoid local merge conflicts with bot commits (requires `git config merge.ours.driver true` locally).
 

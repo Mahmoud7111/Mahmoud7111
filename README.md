@@ -1,5 +1,9 @@
 <div align="center">
-  <img src="assets/profile.svg" width="100%" alt="Mahmoud7111 terminal dossier — live GitHub stats, neofetch profile, activity histogram, languages, pinned repositories, and contribution activity.">
+  <a href="https://github.com/Mahmoud7111" target="_blank" rel="noopener noreferrer"><img src="assets/profile.svg" width="100%" alt="Mahmoud7111 terminal dossier — live GitHub stats, neofetch profile, activity histogram, and languages."></a>
+  <!-- PINNED_REPOS:START -->
+  <!-- Populated automatically by scripts/build.py on GitHub Actions -->
+  <!-- PINNED_REPOS:END -->
+  <a href="https://github.com/Mahmoud7111" target="_blank" rel="noopener noreferrer"><img src="assets/gitlog.svg" width="100%" alt="Mahmoud7111 git log — latest public commits and pull requests."></a>
   <p>
     <a href="https://mahmoud7-dev.vercel.app/" target="_blank" rel="noopener noreferrer"><img src="assets/link-portfolio.svg" width="24%" alt="Portfolio — mahmoud7-dev.vercel.app"></a>
     <a href="https://www.linkedin.com/in/mahmoud7111" target="_blank" rel="noopener noreferrer"><img src="assets/link-linkedin.svg" width="24%" alt="LinkedIn — in/mahmoud7111"></a>

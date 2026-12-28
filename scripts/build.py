@@ -33,6 +33,10 @@ AVATAR_URL = (
 )
 OUT = pathlib.Path(__file__).resolve().parents[1] / "assets" / "profile.svg"
 ASSETS_DIR = OUT.parent
+README_PATH = pathlib.Path(__file__).resolve().parents[1] / "README.md"
+GITLOG_OUT = ASSETS_DIR / "gitlog.svg"
+PINNED_START = "<!-- PINNED_REPOS:START -->"
+PINNED_END = "<!-- PINNED_REPOS:END -->"
 
 # Clickable terminal keycap cards rendered to assets/link-*.svg and linked from README.md
 LINK_CARDS = [
@@ -176,6 +180,7 @@ def fetch():
           nodes{
             ... on Repository{
               name
+              url
               description
               stargazerCount
               forkCount
@@ -188,6 +193,7 @@ def fetch():
           totalCount
           nodes{
             name
+            url
             description
             stargazerCount
             forkCount
@@ -429,16 +435,12 @@ def load_portrait():
 
 # --- Layout Assembly ----------------------------------------------------------
 def render(data, portrait_uri):
-    """Render the complete self-contained Unix/ASCII dossier SVG."""
+    """Render the top dossier SVG (header, wordmark, 01..03, and 04 section header)."""
     d = data or {}
     now = dt.datetime.now(dt.timezone.utc)
-    synced = now.strftime("%Y-%m-%d %H:%M utc")
     login = d.get("login", USER)
 
-    # Compute exact section Y positions from a single consistent vertical rhythm.
     pinned = d.get("pinned") or []
-    repo_rows = max(1, (len(pinned) + 1) // 2) if pinned else 1
-    log = d.get("log") or []
 
     y_header = 26
     y_wordmark = 62
@@ -449,11 +451,7 @@ def render(data, portrait_uri):
     y_split = y_activity + SEC_TOP + act_h + SEC_BOT
     split_h = 144
     y_repos = y_split + SEC_TOP + split_h + SEC_BOT
-    repos_h = repo_rows * 108 - 12 if pinned else 72
-    y_gitlog = y_repos + SEC_TOP + repos_h + SEC_BOT
-    gitlog_h = max(1, len(log)) * 32 - 10 if log else 26
-    y_footer = y_gitlog + SEC_TOP + gitlog_h + SEC_BOT
-    total_h = y_footer + 42
+    total_h = y_repos + 24
 
     fx, fy, fw, fh = PAD + 6, y_hero + SEC_TOP + 2, 212, 194
     defs = f"""<defs>
@@ -642,69 +640,10 @@ def render(data, portrait_uri):
     b += txt("more", mx + 108, my + 132, 10, DIM)
     b += "</g>"
 
-    # ── 04 · PINNED REPOS (aligned to same center gutter x=440) ───────────────
+    # ── 04 · PINNED REPOS header (cards rendered separately as clickable SVGs) ─
     b += '<g class="fade" style="animation-delay:0.65s">'
-    b += rule_line("04 · PINNED REPOS", y_repos, f"{len(pinned)} shown · pinnedItems" if pinned else "pinnedItems")
-    b += "</g>"
-    ry_top = y_repos + SEC_TOP
-    if pinned:
-        for i, repo in enumerate(pinned):
-            col_i, row_i = i % 2, i // 2
-            rx = PAD if col_i == 0 else 448
-            ry = ry_top + row_i * 108
-            rw, rh = 400, 96
-            b += f'<g class="fade" style="animation-delay:{0.70 + i * 0.06:.2f}s">'
-            b += rect(rx, ry, rw, rh, SURFACE, 4, f'stroke="{BORDER}" stroke-width="1"')
-            title = trunc(repo["name"], 32)
-            b += txt(f"▸ {title}", rx + 14, ry + 24, 12.5, SAGE, 700)
-            pushed = (repo.get("pushedAt") or "")[:7]
-            b += txt(pushed, rx + rw - 14, ry + 24, 10, DIM, 400, "end")
-
-            desc_lines = wrap_lines(repo.get("description") or "No description provided.", 50, max_lines=2)
-            for li, dl in enumerate(desc_lines):
-                b += txt(dl, rx + 14, ry + 45 + li * 16, 11, MUTED)
-
-            lang_name = ((repo.get("primaryLanguage") or {}).get("name") or "—").lower()
-            stars = repo.get("stargazerCount", 0)
-            forks = repo.get("forkCount", 0)
-            b += txt(lang_name, rx + 14, ry + 84, 10.5, INK)
-            b += txt(f"★ {stars}   ⑂ {forks}", rx + rw - 14, ry + 84, 10.5, BRASS if stars else DIM, 500, "end")
-            b += "</g>"
-    else:
-        b += '<g class="fade" style="animation-delay:0.72s">'
-        b += rect(PAD, ry_top, INNER_W, repos_h, SURFACE, 4, f'stroke="{BORDER}"')
-        b += txt("$ waiting for pinnedItems from GitHub Actions...", PAD + 18, ry_top + 41, 11.5, DIM)
-        b += "</g>"
-
-    # ── 05 · GIT LOG (from Contribution activity: commits + PRs) ──────────────
-    b += '<g class="fade" style="animation-delay:0.85s">'
-    b += rule_line("05 · GIT LOG", y_gitlog, f"latest {len(log)} contribution events" if log else "contribution activity")
-    b += "</g>"
-    gy_top = y_gitlog + SEC_TOP
-    if log:
-        for i, (when, tag, repo_full, msg) in enumerate(log):
-            ly = gy_top + 12 + i * 32
-            is_pr = str(tag).startswith("PR")
-            b += f'<g class="fade" style="animation-delay:{0.90 + i * 0.05:.2f}s">'
-            b += txt("◆" if is_pr else "*", PAD + 4, ly, 12 if is_pr else 13, BRASS if is_pr else SAGE, 700)
-            if i < len(log) - 1:
-                b += txt("|", PAD + 4, ly + 16, 11, BORDER)
-            b += txt(str(tag)[:7], PAD + 22, ly, 11, BRASS if is_pr else SAGE, 600)
-            repo_short = repo_full.split("/")[-1]
-            b += txt(f"({trunc(repo_short, 22)})", PAD + 84, ly, 11, SAGE if not is_pr else MUTED)
-            b += txt(trunc(msg, 44), PAD + 278, ly, 11, INK)
-            b += txt(when[:10], W - PAD, ly, 10.5, DIM, 400, "end")
-            b += "</g>"
-    else:
-        b += '<g class="fade" style="animation-delay:0.92s">'
-        b += txt("$ waiting for contribution activity from GitHub Actions...", PAD, gy_top + 16, 11.5, DIM)
-        b += "</g>"
-
-    # ── Footer rule ───────────────────────────────────────────────────────────
-    b += '<g class="fade" style="animation-delay:1.10s">'
-    b += f'<path d="M{PAD} {y_footer}H{W - PAD}" stroke="{BORDER}" stroke-width="1"/>'
-    b += txt("auto-generated every 6h via github actions  ·  zero external deps", PAD, y_footer + 25, 10, DIM)
-    b += txt(f"synced {synced}", W - PAD, y_footer + 25, 10, DIM, 400, "end")
+    meta = f"{len(pinned)} clickable · pinnedItems" if pinned else "pinnedItems"
+    b += rule_line("04 · PINNED REPOS", y_repos, meta)
     b += "</g>"
 
     css = (
@@ -716,6 +655,121 @@ def render(data, portrait_uri):
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{total_h}" '
         f'viewBox="0 0 {W} {total_h}">{defs}<style>{css}</style>{b}</svg>'
     )
+
+
+def render_repo_card(repo, delay=0.0):
+    """Render one standalone clickable pinned-repository SVG card."""
+    w, h = 432, 102
+    css = (
+        ".fade{animation:fade .45s ease-out backwards}"
+        "@keyframes fade{from{opacity:0;transform:translateY(4px)}}"
+        "@media(prefers-reduced-motion:reduce){.fade{animation:none}}"
+    )
+    title = trunc(repo["name"], 34)
+    pushed = (repo.get("pushedAt") or "")[:7]
+    desc_lines = wrap_lines(repo.get("description") or "No description provided.", 52, max_lines=2)
+    lang_name = ((repo.get("primaryLanguage") or {}).get("name") or "—").lower()
+    stars = repo.get("stargazerCount", 0)
+    forks = repo.get("forkCount", 0)
+
+    parts = [
+        f'<g class="fade" style="animation-delay:{delay:.2f}s">',
+        rect(0.5, 0.5, w - 1, h - 1, SURFACE, 5, f'stroke="{BORDER}" stroke-width="1"'),
+        # Subtle corner ticks matching the NEOFETCH portrait frame & link cards
+        f'<path d="M0 9V0H9 M{w - 9} 0H{w}V9 M0 {h - 9}V{h}H9 M{w - 9} {h}H{w}V{h - 9}" '
+        f'fill="none" stroke="{SAGE}" stroke-width="1.2"/>',
+        txt(f"▸ {title}", 16, 26, 12.5, SAGE, 700),
+        txt(f"{pushed}  ↗", w - 16, 26, 10, DIM, 400, "end"),
+    ]
+    for li, dl in enumerate(desc_lines):
+        parts.append(txt(dl, 16, 48 + li * 16, 11, MUTED))
+    parts.append(txt(lang_name, 16, 88, 10.5, INK))
+    parts.append(txt(f"★ {stars}   ⑂ {forks}", w - 16, 88, 10.5, BRASS if stars else DIM, 500, "end"))
+    parts.append("</g>")
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" '
+        f'viewBox="0 0 {w} {h}"><style>{css}</style>{"".join(parts)}</svg>'
+    )
+
+
+def render_gitlog(data):
+    """Render the bottom dossier SVG (05 · GIT LOG + footer)."""
+    d = data or {}
+    now = dt.datetime.now(dt.timezone.utc)
+    synced = now.strftime("%Y-%m-%d %H:%M utc")
+    log = d.get("log") or []
+
+    y_gitlog = 22
+    gitlog_h = max(1, len(log)) * 32 - 10 if log else 26
+    y_footer = y_gitlog + SEC_TOP + gitlog_h + SEC_BOT
+    total_h = y_footer + 40
+
+    b = rect(0.5, 0.5, W - 1, total_h - 1, BG, 6, f'stroke="{BORDER}" stroke-width="1"')
+
+    b += '<g class="fade" style="animation-delay:0.05s">'
+    b += rule_line("05 · GIT LOG", y_gitlog, f"latest {len(log)} contribution events" if log else "contribution activity")
+    b += "</g>"
+    gy_top = y_gitlog + SEC_TOP
+    if log:
+        for i, (when, tag, repo_full, msg) in enumerate(log):
+            ly = gy_top + 12 + i * 32
+            is_pr = str(tag).startswith("PR")
+            b += f'<g class="fade" style="animation-delay:{0.10 + i * 0.05:.2f}s">'
+            b += txt("◆" if is_pr else "*", PAD + 4, ly, 12 if is_pr else 13, BRASS if is_pr else SAGE, 700)
+            if i < len(log) - 1:
+                b += txt("|", PAD + 4, ly + 16, 11, BORDER)
+            b += txt(str(tag)[:7], PAD + 22, ly, 11, BRASS if is_pr else SAGE, 600)
+            repo_short = repo_full.split("/")[-1]
+            b += txt(f"({trunc(repo_short, 22)})", PAD + 84, ly, 11, SAGE if not is_pr else MUTED)
+            b += txt(trunc(msg, 44), PAD + 278, ly, 11, INK)
+            b += txt(when[:10], W - PAD, ly, 10.5, DIM, 400, "end")
+            b += "</g>"
+    else:
+        b += '<g class="fade" style="animation-delay:0.12s">'
+        b += txt("$ waiting for contribution activity from GitHub Actions...", PAD, gy_top + 16, 11.5, DIM)
+        b += "</g>"
+
+    b += '<g class="fade" style="animation-delay:0.42s">'
+    b += f'<path d="M{PAD} {y_footer}H{W - PAD}" stroke="{BORDER}" stroke-width="1"/>'
+    b += txt("auto-generated every 6h via github actions  ·  zero external deps", PAD, y_footer + 24, 10, DIM)
+    b += txt(f"synced {synced}", W - PAD, y_footer + 24, 10, DIM, 400, "end")
+    b += "</g>"
+
+    css = (
+        ".fade{animation:fade .45s ease-out backwards}"
+        "@keyframes fade{from{opacity:0;transform:translateY(4px)}}"
+        "@media(prefers-reduced-motion:reduce){.fade{animation:none}}"
+    )
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{total_h}" '
+        f'viewBox="0 0 {W} {total_h}"><style>{css}</style>{b}</svg>'
+    )
+
+
+def update_readme_pinned(pinned):
+    """Rewrite the clickable pinned-repo cards block inside README.md between markers."""
+    if not pinned or not README_PATH.exists():
+        return
+    content = README_PATH.read_text(encoding="utf-8")
+    if PINNED_START not in content or PINNED_END not in content:
+        return
+    rows = []
+    for row_start in range(0, len(pinned), 2):
+        pair = pinned[row_start : row_start + 2]
+        links = []
+        for offset, repo in enumerate(pair):
+            idx = row_start + offset + 1
+            url = repo.get("url") or f"https://github.com/{USER}/{repo['name']}"
+            alt = escape(repo["name"])
+            links.append(
+                f'    <a href="{escape(url)}" target="_blank" rel="noopener noreferrer">'
+                f'<img src="assets/repo-{idx}.svg" width="49%" alt="{alt}"></a>'
+            )
+        rows.append("  <p>\n" + "\n".join(links) + "\n  </p>")
+    block = f"{PINNED_START}\n" + "\n".join(rows) + f"\n  {PINNED_END}"
+    before, rest = content.split(PINNED_START, 1)
+    _, after = rest.split(PINNED_END, 1)
+    README_PATH.write_text(f"{before}{block}{after}", encoding="utf-8")
 
 
 def render_link_card(index, label, subtitle, accent, delay=0.0):
@@ -750,7 +804,19 @@ def render_link_card(index, label, subtitle, accent, delay=0.0):
 
 if __name__ == "__main__":
     ASSETS_DIR.mkdir(exist_ok=True)
-    OUT.write_text(render(fetch(), load_portrait()), encoding="utf-8")
+    data = fetch()
+    OUT.write_text(render(data, load_portrait()), encoding="utf-8")
+    GITLOG_OUT.write_text(render_gitlog(data), encoding="utf-8")
+    if data and data.get("pinned"):
+        pinned = data["pinned"]
+        for old in ASSETS_DIR.glob("repo-*.svg"):
+            old.unlink()
+        for i, repo in enumerate(pinned):
+            (ASSETS_DIR / f"repo-{i + 1}.svg").write_text(
+                render_repo_card(repo, delay=i * 0.06),
+                encoding="utf-8",
+            )
+        update_readme_pinned(pinned)
     for i, (fname, idx, label, sub, accent) in enumerate(LINK_CARDS):
         (ASSETS_DIR / fname).write_text(
             render_link_card(idx, label, sub, accent, delay=i * 0.06),
