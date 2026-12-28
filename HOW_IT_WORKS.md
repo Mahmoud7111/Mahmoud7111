@@ -1,8 +1,8 @@
 # How This GitHub Profile README Works
 
-This repository generates a single animated developer-terminal SVG profile card (`assets/profile.svg`) using Python and keeps it updated automatically with GitHub Actions.
+This repository generates a **100% dynamic** Unix / ASCII `neofetch`-style SVG profile card (`assets/profile.svg`) using Python's standard library only and keeps it updated automatically with GitHub Actions.
 
-It is **semi-dynamic**: live GitHub stats, language breakdown, PRs, 31-day activity chart, avatar, and recent commits are fetched automatically every 6 hours, while your bio, projects, and stack are edited directly in code.
+Every stat, repo card, bio field, language percentage, and commit row comes directly from the GitHub GraphQL API — nothing is hardcoded in the card layout except your handle (`USER`) and portrait URL (`AVATAR_URL`).
 
 ## Architecture
 
@@ -10,78 +10,64 @@ It is **semi-dynamic**: live GitHub stats, language breakdown, PRs, 31-day activ
 flowchart LR
     A["Trigger: every 6h / push to scripts/ / manual run"] --> B[".github/workflows/readme.yml"]
     B --> C["scripts/build.py"]
-    D["GitHub GraphQL API + avatar URL"] --> C
-    E["Manual lists in build.py (PROJECTS, STACK, bio)"] --> C
-    C --> F["assets/profile.svg"]
-    F --> G["Auto-commit & push"]
-    G --> H["README.md displays profile.svg"]
+    D["GitHub GraphQL API + AVATAR_URL GIF"] --> C
+    C --> E["assets/profile.svg"]
+    E --> F["Auto-commit & push"]
+    F --> G["README.md displays profile.svg"]
 ```
 
 ## Files
 
 | File | Purpose |
 | --- | --- |
-| `README.md` | The profile page shown on GitHub: top banner, quick links bar, and `<img src="assets/profile.svg">`. |
-| `scripts/build.py` | Fetches live GitHub data and renders the entire `860x1540` animated SVG from scratch. |
-| `.github/workflows/readme.yml` | GitHub Action that runs `scripts/build.py` and commits `assets/profile.svg` when it changes. |
-| `assets/profile.svg` | Generated output file. Do **not** edit this by hand — changes are overwritten on the next rebuild. |
-| `AGENTS.md` | Rules and verification steps for AI coding agents working in this repo. |
+| `README.md` | Minimal profile entry point: renders `assets/profile.svg` and clean text links. |
+| `scripts/build.py` | Fetches all live GitHub data and builds the self-contained ASCII terminal dossier SVG. |
+| `.github/workflows/readme.yml` | Runs `scripts/build.py` every 6 hours (with concurrency & rebase protection) and commits `assets/profile.svg`. |
+| `assets/profile.svg` | Generated output file. Do **not** edit by hand. |
+| `.gitattributes` | Marks `assets/profile.svg` as `merge=ours` to prevent local merge conflicts with bot commits. |
 | `.gitignore` | Excludes Python cache files, local `.env` secrets, and OS/editor metadata. |
+| `AGENTS.md` | Rules and verification steps for AI coding agents working in this repo. |
 
-## Card Sections
+## Card Sections (All Dynamic)
 
-1. **Top micro-bar** — Live status dot, handle, and `~/profile · gh-actions` label.
-2. **Hero / About** — Pixel display name, bio lines, blinking cursor status, and framed GitHub avatar (base64 embedded).
-3. **KPI strip** — Commits this year, merged PRs, total stars, and best streak.
-4. **Contributions + Totals** — 31-day vertical bar chart (with peak label) beside 12-month total and streak progress bar.
-5. **Languages + Open Source** — Top 6 languages by bytes (colored bars) beside merged pull requests and top contributed repos.
-6. **Projects** — 2x3 card grid from `PROJECTS` with geometric identicons, status dots, and tech tags.
-7. **Stack** — 5 categorized badge rows from `STACK`.
-8. **Total Commits + Latest Commits** — Milestone progress bar (`500`, `1K`, `2K`, ...) plus the 4 most recent public commits.
-9. **Footer** — Refresh cadence and last UTC sync timestamp.
+1. **Terminal window bar + ASCII wordmark** — Handle, revision date, and crisp ANSI-shadow block wordmark.
+2. **Neofetch dossier** — Framed animated GIF portrait (`AVATAR_URL`, embedded as base64 with an ASCII offline fallback) beside live GitHub metadata (name, bio, location, company, account age, public repos, stars, forks, followers/following, commits, merged PRs, website) and palette swatches.
+3. **Activity `[31-day histogram]` + Totals** — 31-day bar chart with peak highlight beside 12m contributions, yearly commits, current/longest streak, merged PRs, and issues/repos.
+4. **Languages `[by bytes]` + 24-week matrix** — Top 6 languages with ASCII bar meters (`████░░░░`) beside a compact 24-week contribution density grid.
+5. **Pinned Repos `[github pinnedItems]`** — Automatically pulls your pinned GitHub repositories (tops up with most recently pushed public non-fork repos if fewer than 6 are pinned), showing name, description, primary language, stars, forks, and last push month.
+6. **Git Log `[--graph --oneline]`** — Latest 5 commits authored by you across public non-fork repos (excluding this profile repo), with real short SHAs, repo name, commit headline, and date.
+7. **Footer** — Refresh cadence and UTC sync timestamp.
 
 ## Common Edits
 
-### Replace a project
-Edit a tuple in `PROJECTS` inside `scripts/build.py`:
-```python
-("Title", "Short description line 1", "Short description line 2", "Tech stack", "Status", EMERALD)
-```
-Accent constants: `EMERALD`, `CYAN`, `AMBER`, `VIOLET`.
+- **Change displayed projects:** Pin/unpin repositories directly on your GitHub profile page — the card updates automatically on the next workflow run.
+- **Change bio, location, company, or website:** Edit your GitHub profile settings — no code edit needed.
+- **Change portrait GIF:** Update `AVATAR_URL` at the top of `scripts/build.py`.
+- **Change top links:** Edit `README.md` directly.
 
-Commit and push — GitHub Actions will rebuild `assets/profile.svg` automatically.
-
-### Add or remove project rows
-The layout expects **6 projects** (2 columns x 3 rows). Each row is `106` px tall. If you add or remove a row, shift the `y` coordinates for **Stack**, **Total Commits**, **Footer**, and the SVG `height` / `viewBox` in `render()`.
-
-### Update skills / stack
-Edit `STACK` in `scripts/build.py` (5 rows fit cleanly in the Stack section).
-
-### Update top links or banner
-Edit `README.md` directly — no rebuild needed.
-
-## Automation Schedule
+## Automation & Conflict Protection
 
 `.github/workflows/readme.yml` runs on:
 1. **Schedule:** Every 6 hours (`cron: "0 */6 * * *"`).
 2. **Push:** Whenever anything under `scripts/**` or `.github/workflows/readme.yml` changes.
 3. **Manual:** From the **Actions** tab via `workflow_dispatch`.
 
-If `assets/profile.svg` changes, `github-actions[bot]` commits it with `chore: rebuild profile card` and pushes.
+To avoid conflicts with bot commits:
+- The workflow uses `concurrency` (`cancel-in-progress: true`) and runs `git pull --rebase -X theirs origin main` before pushing.
+- `.gitattributes` sets `assets/profile.svg merge=ours` (enable once per clone with `git config merge.ours.driver true`).
 
 ## Running Locally
 
 Zero third-party dependencies (Python standard library only):
 
 ```bash
-# Preview layout without live data (renders "-" placeholders)
+# Offline preview (renders ASCII fallback emblem & placeholder labels)
 python scripts/build.py
 ```
 
-To include live GitHub stats locally, set `GH_TOKEN` first:
+With live GitHub data:
 
 ```powershell
-# PowerShell
 $env:GH_TOKEN = "your_token_here"
 python scripts/build.py
 ```

@@ -1,174 +1,151 @@
-"""Draws assets/profile.svg: one animated developer-terminal profile card with live GitHub data.
+"""Draws assets/profile.svg: a Unix/ASCII neofetch-style profile card built 100% from live GitHub data.
 
-Sections that update automatically (via GitHub GraphQL API when GH_TOKEN is set):
-  - Avatar image (embedded as base64, falls back to a geometric identicon)
-  - KPI strip (commits this year, merged PRs, total stars, best streak)
-  - 31-day contribution bar chart + streak & totals panel
-  - Top languages by bytes + open source merged PRs breakdown
-  - Commit milestone progress bar + latest 4 commits
-  - Sync timestamp in the footer
+Every data field is fetched dynamically via the GitHub GraphQL API when GH_TOKEN is set:
+  - Profile metadata (name, bio, location, company, followers, account age)
+  - Pinned repositories (user.pinnedItems, falling back to recently pushed public repos)
+  - Top languages aggregated by bytes across public non-fork repos
+  - 31-day activity histogram (Unicode block bars) & 18-week ASCII density matrix
+  - Stats (commits this year, 12m contributions, merged PRs, stars, forks, streaks)
+  - Recent commits styled as `git log --graph --oneline` (with real short SHAs)
+  - Animated GIF portrait embedded as a base64 data URI (with ASCII fallback)
 
-Sections that are edited manually in this file:
-  - USER, PROJECTS, STACK, and the hero bio text inside render()
-
-No third-party packages required (Python 3.12 stdlib only).
+Zero external dependencies (Python 3.12 stdlib only).
 """
 import base64
 import collections
 import datetime as dt
-import hashlib
 import json
 import os
 import pathlib
 import sys
+import textwrap
 import urllib.request
 from xml.sax.saxutils import escape
 
-# --- Config & Palette (obsidian-slate + emerald / cyan / amber) ---------------
+# --- Config & Restrained Palette ----------------------------------------------
 USER = "Mahmoud7111"
-DISPLAY_NAME = "MAHMOUD SAYED"
+AVATAR_URL = (
+    "https://camo.githubusercontent.com/"
+    "0029a0c43120424b01ace43c63f20b9c1ca39d5f85fb43073d8a92adfc9ebd6b/"
+    "68747470733a2f2f692e70696e696d672e636f6d2f6f726967696e616c732f34322f"
+    "62342f32322f34326234323239613965633331343565646161383935623234313564"
+    "643732302e676966"
+)
 OUT = pathlib.Path(__file__).resolve().parents[1] / "assets" / "profile.svg"
 
-BG = "#0b0f14"       # outer card canvas
-PANEL = "#111821"    # elevated inner cards / badges
-LINE = "#1e293b"     # subtle borders & dashed dividers
-INK = "#f1f5f9"      # primary bright text
-MUTED = "#94a3b8"    # secondary descriptions
-DIM = "#64748b"      # micro labels / timestamps
-FAINT = "#475569"    # footer text
+# Matte charcoal-olive terminal palette (no neon gradients, no rainbow slop)
+BG = "#0d0f0e"
+SURFACE = "#131614"
+BORDER = "#242925"
+INK = "#e4e2dc"      # warm bone primary text
+MUTED = "#96948c"    # stone gray secondary
+DIM = "#5d5c56"      # graphite rules & metadata
+SAGE = "#7fc99b"     # primary phosphor accent
+BRASS = "#d4b178"    # sparse warm highlight (stars, peak, PRs)
 
-EMERALD = "#34d399"  # primary accent
-CYAN = "#38bdf8"     # secondary accent
-AMBER = "#f59e0b"    # status accent (in progress)
-VIOLET = "#a78bfa"   # KPI highlight accent
+MONO = "'JetBrains Mono','Cascadia Code','Fira Code',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace"
 
-SANS = "'Segoe UI',Ubuntu,Helvetica,Arial,sans-serif"
-MONO = "ui-monospace,SFMono-Regular,Consolas,monospace"
-
-# 5x7 bitmap pixel font: each glyph is 7 dot-separated integers (5 bits per row).
-G = dict(zip(
-    "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789> -",
-    """14.17.17.31.17.17.17 30.17.17.30.17.17.30 14.17.16.16.16.17.14 30.17.17.17.17.17.30
-31.16.16.30.16.16.31 31.16.16.30.16.16.16 14.17.16.23.17.17.15 17.17.17.31.17.17.17 14.4.4.4.4.4.14 7.2.2.2.2.18.12
-17.18.20.24.20.18.17 16.16.16.16.16.16.31 17.27.21.21.17.17.17 17.25.21.19.17.17.17 14.17.17.17.17.17.14 30.17.17.30.16.16.16
-14.17.17.17.21.18.13 30.17.17.30.20.18.17 15.16.16.14.1.1.30 31.4.4.4.4.4.4 17.17.17.17.17.17.14 17.17.17.17.17.10.4
-17.17.17.21.21.21.10 17.17.10.4.10.17.17 17.17.10.4.4.4.4 31.1.2.4.8.16.31 14.17.19.21.25.17.14 4.12.4.4.4.4.14
-14.17.1.2.4.8.31 31.2.4.2.1.17.14 2.6.10.18.31.2.2 31.16.30.1.1.17.14 6.8.16.30.17.17.14 31.1.2.4.8.8.8
-14.17.17.14.17.17.14 14.17.17.15.1.2.12 8.4.2.1.2.4.8""".split()
-))
-G.update({" ": "0.0.0.0.0.0.0", "-": "0.0.0.31.0.0.0"})
-
-# Fallback colors for languages if GitHub omits one.
-LANG_COLORS = [EMERALD, CYAN, AMBER, VIOLET, "#f472b6", "#fb7185"]
-
-# --- Manual Content -----------------------------------------------------------
-# Format: (title, description_line_1, description_line_2, tech_label, status_label, accent_color)
-# Layout expects 6 cards in a 2-column grid (3 rows). If you add or remove rows,
-# shift the y-coordinates for "stack", "total commits", "footer", and SVG height in render().
-PROJECTS = [
-    ("Van Der Linde", "Luxury watch store with a 3D", "configurator and AI chatbot. I lead.", "React, MongoDB", "Live", EMERALD),
-    ("TypeFlow", "Typing tutor that adapts to speed", "and accuracy. I built the database.", "Next.js, Prisma", "In progress", AMBER),
-    ("MIU Guide", "Redesign of the MIU university", "portal on a design-token system.", "React, Vite", "Web app", CYAN),
-    ("Portfolio", "Terminal-style site with an AI", "chatbot behind a rate-limited proxy.", "React, Groq", "Live", EMERALD),
-    ("Fraud Detection", "Flags risky e-commerce orders", "from transaction and location data.", "Python, pandas", "DEPI capstone", VIOLET),
-    ("Padel Booking", "Court booking and reminders for", "a fictional club. Concept build.", "Web app", "In progress", AMBER),
+# Hand-aligned ASCII wordmark (ANSI-shadow style) for the terminal banner
+WORDMARK = [
+    "███╗   ███╗ █████╗ ██╗  ██╗███╗   ███╗ ██████╗ ██╗   ██╗██████╗     ███████╗ █████╗ ██╗   ██╗███████╗██████╗ ",
+    "████╗ ████║██╔══██╗██║  ██║████╗ ████║██╔═══██╗██║   ██║██╔══██╗    ██╔════╝██╔══██╗╚██╗ ██╔╝██╔════╝██╔══██╗",
+    "██╔████╔██║███████║███████║██╔████╔██║██║   ██║██║   ██║██║  ██║    ███████╗███████║ ╚████╔╝ █████╗  ██║  ██║",
+    "██║╚██╔╝██║██╔══██║██╔══██║██║╚██╔╝██║██║   ██║██║   ██║██║  ██║    ╚════██║██╔══██║  ╚██╔╝  ██╔══╝  ██║  ██║",
+    "██║ ╚═╝ ██║██║  ██║██║  ██║██║ ╚═╝ ██║╚██████╔╝╚██████╔╝██████╔╝    ███████║██║  ██║   ██║   ███████╗██████╔╝",
+    "╚═╝     ╚═╝╚═╝  ╚═╝╚═╝  ╚═╝╚═╝     ╚═╝ ╚═════╝  ╚═════╝ ╚═════╝     ╚══════╝╚═╝  ╚═╝   ╚═╝   ╚══════╝╚═════╝ ",
 ]
 
-# Format: (category_label, [tool_badges]) — 5 rows fit inside the Stack section.
-STACK = [
-    ("web", ["React", "Next.js", "Vite", "Node.js", "Express", "Framer Motion"]),
-    ("data", ["pandas", "NumPy", "scikit-learn", "Web scraping", "CRISP-DM"]),
-    ("databases", ["PostgreSQL", "Prisma", "MongoDB", "MySQL"]),
-    ("languages", ["TypeScript", "JavaScript", "Python", "C++", "Java", "SQL"]),
-    ("tools", ["Claude Code", "Antigravity", "Git", "Docker", "CI/CD", "Jira"]),
+# Offline ASCII emblem shown inside the avatar box when AVATAR_URL can't be fetched
+FALLBACK_ASCII = [
+    "  .----------------.  ",
+    "  |  >_  dev/null  |  ",
+    "  |                |  ",
+    "  |   [##########] |  ",
+    "  |   [##  ..  ##] |  ",
+    "  |   [##########] |  ",
+    "  |                |  ",
+    "  |  status: idle  |  ",
+    "  '----------------'  ",
 ]
 
+# Fixed canvas geometry (unified vertical rhythm & generous breathing room)
+W = 880
+CHAR_W = 7.22
+PAD = 32
+INNER_W = W - PAD * 2  # 816px usable width
+SEC_TOP = 28           # space from section divider down to first content row
+SEC_BOT = 30           # space from last content row down to next section divider
 
-# --- SVG Primitives -----------------------------------------------------------
-def text(s, x, y, size=13, fill=MUTED, weight=400, font=SANS, anchor="start", extra=""):
-    """Emit an XML-escaped SVG <text> element."""
+
+# --- SVG Helpers --------------------------------------------------------------
+def txt(s, x, y, size=12, fill=INK, weight=400, anchor="start", extra=""):
+    """Emit an XML-escaped monospace <text> element preserving whitespace."""
     return (
-        f'<text x="{x}" y="{y}" font-family="{font}" font-size="{size}" '
-        f'font-weight="{weight}" fill="{fill}" text-anchor="{anchor}" {extra}>{escape(str(s))}</text>'
+        f'<text x="{x}" y="{y}" font-family="{MONO}" font-size="{size}" '
+        f'font-weight="{weight}" fill="{fill}" text-anchor="{anchor}" '
+        f'xml:space="preserve" {extra}>{escape(str(s))}</text>'
     )
 
 
 def rect(x, y, w, h, fill, rx=0, extra=""):
-    """Emit an SVG <rect> element with optional corner radius and extra attributes."""
     return f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{rx}" fill="{fill}" {extra}/>'
 
 
-def panel(x, y, w, h, rx=8, fill=PANEL, stroke=LINE):
-    """Draw a rounded card panel with a hairline border."""
-    return rect(x, y, w, h, fill, rx, f'stroke="{stroke}" stroke-width="1"')
+def rule_line(index_label, y, meta_right="", width=INNER_W, color=BORDER):
+    """Draw a uniform indexed section divider: `── 01 · neofetch ──────── meta ──`."""
+    x1, x2 = PAD, PAD + width
+    parts = [f'<path d="M{x1} {y}H{x2}" stroke="{color}" stroke-width="1"/>']
+    if index_label:
+        lw = len(index_label) * 7.2 + 16
+        parts.append(rect(x1, y - 9, lw, 18, BG))
+        parts.append(txt(index_label, x1 + 4, y + 4, 11, SAGE, 600))
+    if meta_right:
+        rw = len(meta_right) * 6.5 + 16
+        parts.append(rect(x2 - rw, y - 9, rw, 18, BG))
+        parts.append(txt(meta_right, x2 - 4, y + 4, 10.5, DIM, 400, "end"))
+    return "".join(parts)
 
 
-def hline(y, x1=26, x2=834, color=LINE):
-    """Draw a crisp dashed horizontal divider line."""
-    return f'<path d="M{x1} {y}H{x2}" stroke="{color}" stroke-dasharray="4 5"/>'
+def trunc(s, limit):
+    s = (s or "").strip().replace("\n", " ")
+    return s if len(s) <= limit else s[: limit - 3].rstrip() + "..."
 
 
-def vline(x, y1, y2, color=LINE):
-    """Draw a crisp dashed vertical divider line."""
-    return f'<path d="M{x} {y1}V{y2}" stroke="{color}" stroke-dasharray="4 5"/>'
+def wrap_lines(s, width, max_lines=2):
+    lines = textwrap.wrap((s or "").strip(), width=width)
+    if not lines:
+        return []
+    if len(lines) > max_lines:
+        lines = lines[:max_lines]
+        lines[-1] = trunc(lines[-1], width)
+    return lines
 
 
-def pixel(s, x, y, z, fill):
-    """Render string `s` using the 5x7 bitmap font G as a single <path> (z = pixel size)."""
-    d = "".join(
-        f"M{x + (i * 6 + c) * z} {y + r * z}h{z}v{z}h-{z}z"
-        for i, ch in enumerate(str(s).upper())
-        for r, bits in enumerate(G.get(ch, G[" "]).split("."))
-        for c in range(5)
-        if int(bits) >> (4 - c) & 1
-    )
-    return f'<path fill="{fill}" d="{d}"/>'
-
-
-def identicon(seed, x, y, cell, color):
-    """Generate a deterministic 7x7 horizontally mirrored identicon from SHA-256(seed)."""
-    h = hashlib.sha256(seed.encode()).digest()
-    return "".join(
-        rect(x + cx * cell, y + r * cell, cell, cell, color, rx=1)
-        for r in range(7)
-        for c in range(4)
-        if h[r * 4 + c] % 2
-        for cx in {c, 6 - c}
-    )
-
-
-def section_label(title, subtitle, x, y):
-    """Render an uppercase monospace section label with an optional muted suffix."""
-    s = text(title, x, y, 11, INK, 700, MONO)
-    if subtitle:
-        offset = x + len(title) * 7.2 + 8
-        s += text(f"·  {subtitle}", round(offset, 1), y, 11, DIM, 400, MONO)
-    return s
-
-
-def fmt_milestone(n):
-    """Pick the next clean commit milestone above `n` (500, 1K, 2K, 5K, ...)."""
-    for m in (250, 500, 1000, 2000, 3000, 5000, 10000):
-        if n < m:
-            label = f"{m // 1000}K" if m >= 1000 else str(m)
-            return m, label
-    m = ((n // 5000) + 1) * 5000
-    return m, f"{m // 1000}K"
-
-
-def fmt_short_date(iso_date):
-    """Convert 'YYYY-MM-DD' into 'nov 28'."""
+def fmt_age(iso_created):
+    """Return human account age like '4y 3m' from ISO timestamp."""
     try:
-        return dt.date.fromisoformat(iso_date).strftime("%b %d").lower()
+        born = dt.datetime.fromisoformat(iso_created.replace("Z", "+00:00"))
+        days = max(0, (dt.datetime.now(dt.timezone.utc) - born).days)
+        years, rem = divmod(days, 365)
+        months = rem // 30
+        if years:
+            return f"{years}y {months}m (since {born.year})"
+        return f"{months}m (since {born.year})"
     except Exception:
-        return iso_date
+        return "-"
 
 
-# --- Live Data Fetching -------------------------------------------------------
+def ascii_bar(pct, width=18):
+    """Return a crisp monospace bar like '███████████░░░░░░░'."""
+    filled = max(1 if pct > 0 else 0, min(width, round(pct * width / 100.0)))
+    return "█" * filled + "░" * (width - filled)
+
+
+# --- Live Data Fetching (100% dynamic via GitHub GraphQL API) -----------------
 def fetch():
-    """Fetch live GitHub stats, languages, PRs, calendar, and commits via GraphQL API.
+    """Fetch all profile, pinned repo, language, activity, and commit data from GitHub.
 
-    Returns None when GH_TOKEN is not set so offline local renders still work.
+    Returns None when GH_TOKEN is not set so offline renders still succeed cleanly.
     """
     token = os.getenv("GH_TOKEN")
     if not token:
@@ -176,15 +153,37 @@ def fetch():
 
     q = """query($u:String!){
       user(login:$u){
+        name
+        login
+        bio
+        location
+        company
+        websiteUrl
+        createdAt
+        followers{totalCount}
+        following{totalCount}
         mergedPRs:pullRequests(states:MERGED){totalCount}
-        prRepos:pullRequests(states:MERGED,first:60,orderBy:{field:CREATED_AT,direction:DESC}){
-          nodes{repository{nameWithOwner stargazerCount isPrivate}}
+        pinnedItems(first:6,types:REPOSITORY){
+          nodes{
+            ... on Repository{
+              name
+              description
+              stargazerCount
+              forkCount
+              pushedAt
+              primaryLanguage{name color}
+            }
+          }
         }
         repositories(first:100,ownerAffiliations:OWNER,privacy:PUBLIC,isFork:false,orderBy:{field:PUSHED_AT,direction:DESC}){
           totalCount
           nodes{
             name
+            description
             stargazerCount
+            forkCount
+            pushedAt
+            primaryLanguage{name color}
             languages(first:8,orderBy:{field:SIZE,direction:DESC}){
               edges{size node{name color}}
             }
@@ -197,7 +196,7 @@ def fetch():
               target{
                 ... on Commit{
                   history(first:10){
-                    nodes{messageHeadline committedDate author{user{login}}}
+                    nodes{oid abbreviatedOid messageHeadline committedDate author{user{login}}}
                   }
                 }
               }
@@ -206,6 +205,9 @@ def fetch():
         }
         contributionsCollection{
           totalCommitContributions
+          totalPullRequestContributions
+          totalIssueContributions
+          totalRepositoryContributions
           contributionCalendar{
             totalContributions
             weeks{
@@ -225,17 +227,29 @@ def fetch():
             "User-Agent": f"{USER}-profile-readme",
         },
     )
-    res = json.load(urllib.request.urlopen(req, timeout=20))
+    res = json.load(urllib.request.urlopen(req, timeout=25))
     if res.get("errors"):
         sys.exit(res["errors"])
 
     u = res["data"]["user"]
     col = u["contributionsCollection"]
+    all_repos = u["repositories"]["nodes"]
 
-    # Flatten contribution calendar into chronological daily entries.
+    # Pinned repos first; top up with most recently pushed public non-fork repos (excluding profile repo).
+    pinned = [n for n in (u.get("pinnedItems") or {}).get("nodes") or [] if n and n.get("name")]
+    seen = {r["name"].lower() for r in pinned}
+    for r in all_repos:
+        if len(pinned) >= 6:
+            break
+        if r["name"].lower() not in seen and r["name"].lower() != USER.lower():
+            pinned.append(r)
+            seen.add(r["name"].lower())
+
+    # Flatten contribution calendar chronologically to calculate streaks and recent windows.
+    weeks = col["contributionCalendar"]["weeks"]
     days = sorted(
         (d["date"], d["contributionCount"])
-        for w in col["contributionCalendar"]["weeks"]
+        for w in weeks
         for d in w["contributionDays"]
     )
     counts = [c for _, c in days]
@@ -244,45 +258,23 @@ def fetch():
         run = run + 1 if n else 0
         best = max(best, run)
     cur = 0
-    for n in reversed(counts if counts and counts[-1] else counts[:-1]):  # empty today keeps streak
+    for n in reversed(counts if counts and counts[-1] else counts[:-1]):
         if not n:
             break
         cur += 1
 
-    last_31 = days[-31:]
-
-    # Aggregate language bytes across public, non-fork owned repositories.
+    # Aggregate language bytes across all public non-fork owned repositories.
     lang_bytes = collections.Counter()
-    lang_color = {}
-    for repo in u["repositories"]["nodes"]:
+    for repo in all_repos:
         for edge in (repo.get("languages") or {}).get("edges") or []:
-            name = edge["node"]["name"]
-            lang_bytes[name] += edge["size"]
-            if edge["node"].get("color"):
-                lang_color[name] = edge["node"]["color"]
+            lang_bytes[edge["node"]["name"]] += edge["size"]
     total_bytes = sum(lang_bytes.values()) or 1
     top_langs = [
-        (name, sz * 100.0 / total_bytes, lang_color.get(name, LANG_COLORS[i % len(LANG_COLORS)]))
-        for i, (name, sz) in enumerate(lang_bytes.most_common(6))
+        (name, sz * 100.0 / total_bytes)
+        for name, sz in lang_bytes.most_common(6)
     ]
 
-    # Count merged PRs per public repository (prefer external repos if available).
-    ext_prs = collections.Counter()
-    all_prs = collections.Counter()
-    repo_stars = {}
-    for node in (u.get("prRepos") or {}).get("nodes") or []:
-        repo = node.get("repository")
-        if not repo or repo.get("isPrivate"):
-            continue
-        rname = repo["nameWithOwner"]
-        all_prs[rname] += 1
-        repo_stars[rname] = repo.get("stargazerCount", 0)
-        if not rname.lower().startswith(f"{USER.lower()}/"):
-            ext_prs[rname] += 1
-    pr_source = ext_prs if ext_prs else all_prs
-    top_pr_repos = [(r, repo_stars.get(r, 0), cnt) for r, cnt in pr_source.most_common(3)]
-
-    # Keep only commits authored by USER and exclude the profile README repo itself.
+    # Collect latest 5 commits authored by USER (excluding the profile README repo itself).
     commits = []
     for r in u["recent"]["nodes"]:
         if r["name"].lower() == USER.lower() or not r.get("defaultBranchRef"):
@@ -291,271 +283,327 @@ def fetch():
         for c in (target.get("history") or {}).get("nodes") or []:
             login = ((c.get("author") or {}).get("user") or {}).get("login")
             if login == USER:
-                commits.append((c["committedDate"], r["name"], c["messageHeadline"]))
+                commits.append((
+                    c["committedDate"],
+                    c.get("abbreviatedOid") or (c.get("oid") or "")[:7],
+                    r["name"],
+                    c["messageHeadline"],
+                ))
 
     return {
-        "commits": col["totalCommitContributions"],
-        "prs": u["mergedPRs"]["totalCount"],
-        "stars": sum(r["stargazerCount"] for r in u["repositories"]["nodes"]),
+        "name": u.get("name") or u["login"],
+        "login": u["login"],
+        "bio": u.get("bio") or "",
+        "location": u.get("location") or "",
+        "company": u.get("company") or "",
+        "website": u.get("websiteUrl") or "",
+        "created_at": u.get("createdAt") or "",
+        "followers": u["followers"]["totalCount"],
+        "following": u["following"]["totalCount"],
         "public_repos": u["repositories"]["totalCount"],
-        "best": best,
+        "stars": sum(r.get("stargazerCount", 0) for r in all_repos),
+        "forks": sum(r.get("forkCount", 0) for r in all_repos),
+        "merged_prs": u["mergedPRs"]["totalCount"],
+        "commits_yr": col["totalCommitContributions"],
+        "pr_contribs": col["totalPullRequestContributions"],
+        "issues": col["totalIssueContributions"],
+        "repo_contribs": col["totalRepositoryContributions"],
+        "year_total": col["contributionCalendar"]["totalContributions"],
         "current": cur,
-        "year": col["contributionCalendar"]["totalContributions"],
-        "last_31": last_31,
+        "best": best,
+        "last_31": days[-31:],
+        "weeks_24": weeks[-24:],
         "langs": top_langs,
-        "top_pr_repos": top_pr_repos,
-        "log": sorted(commits, reverse=True)[:4],
+        "pinned": pinned[:6],
+        "log": sorted(commits, reverse=True)[:5],
     }
 
 
-def avatar():
-    """Download GitHub avatar and embed it as a base64 data URI; fall back to an identicon."""
+def load_portrait():
+    """Download AVATAR_URL and embed as a base64 data URI (keeps animated GIF self-contained)."""
     try:
         req = urllib.request.Request(
-            f"https://github.com/{USER}.png?size=240",
+            AVATAR_URL,
             headers={"User-Agent": f"{USER}-profile-readme"},
         )
-        raw = urllib.request.urlopen(req, timeout=15).read()
-        kind = "png" if raw[:4] == b"\x89PNG" else "jpeg"
-        return (
-            f'<image x="712" y="58" width="114" height="114" clip-path="url(#av-clip)" '
-            f'href="data:image/{kind};base64,{base64.b64encode(raw).decode()}"/>'
-        )
+        raw = urllib.request.urlopen(req, timeout=20).read()
+        if raw[:4] == b"GIF8":
+            mime = "image/gif"
+        elif raw[:4] == b"\x89PNG":
+            mime = "image/png"
+        elif raw[:2] == b"\xff\xd8":
+            mime = "image/jpeg"
+        elif raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+            mime = "image/webp"
+        else:
+            return None
+        # Guard against unexpectedly huge assets bloating git history
+        if len(raw) > 4_000_000:
+            return None
+        return f"data:{mime};base64,{base64.b64encode(raw).decode()}"
     except Exception:
-        return identicon(USER, 720, 66, 14, EMERALD)
+        return None
 
 
 # --- Layout Assembly ----------------------------------------------------------
-def render(data, face):
-    """Assemble all SVG sections vertically into a single 860x1540 card."""
+def render(data, portrait_uri):
+    """Render the complete self-contained Unix/ASCII dossier SVG."""
     d = data or {}
     now = dt.datetime.now(dt.timezone.utc)
-    synced_short = now.strftime("%b %d").lower()
-    synced_full = now.strftime("%Y-%m-%d %H:%M utc")
+    synced = now.strftime("%Y-%m-%d %H:%M utc")
+    login = d.get("login", USER)
 
+    # Compute exact section Y positions from a single consistent vertical rhythm.
+    pinned = d.get("pinned") or []
+    repo_rows = max(1, (len(pinned) + 1) // 2) if pinned else 1
+    log = d.get("log") or []
+
+    y_header = 26
+    y_wordmark = 62
+    y_hero = y_wordmark + 132             # clean 34px gap below wordmark subtitle
+    hero_h = 228                          # fixed portrait + neofetch block height
+    y_activity = y_hero + SEC_TOP + hero_h + SEC_BOT
+    act_h = 148
+    y_split = y_activity + SEC_TOP + act_h + SEC_BOT
+    split_h = 144
+    y_repos = y_split + SEC_TOP + split_h + SEC_BOT
+    repos_h = repo_rows * 108 - 12 if pinned else 72
+    y_gitlog = y_repos + SEC_TOP + repos_h + SEC_BOT
+    gitlog_h = max(1, len(log)) * 32 - 10 if log else 26
+    y_footer = y_gitlog + SEC_TOP + gitlog_h + SEC_BOT
+    total_h = y_footer + 42
+
+    fx, fy, fw, fh = PAD + 6, y_hero + SEC_TOP + 2, 212, 194
     defs = f"""<defs>
-      <linearGradient id="accent-top" x1="0" y1="0" x2="1" y2="0">
-        <stop offset="0%" stop-color="{EMERALD}"/>
-        <stop offset="55%" stop-color="{CYAN}"/>
-        <stop offset="100%" stop-color="{AMBER}"/>
-      </linearGradient>
-      <linearGradient id="bar-grad" x1="0" y1="1" x2="0" y2="0">
-        <stop offset="0%" stop-color="{CYAN}"/>
-        <stop offset="100%" stop-color="{EMERALD}"/>
-      </linearGradient>
-      <linearGradient id="mile-grad" x1="0" y1="0" x2="1" y2="0">
-        <stop offset="0%" stop-color="{EMERALD}"/>
-        <stop offset="100%" stop-color="{CYAN}"/>
-      </linearGradient>
-      <clipPath id="av-clip"><rect x="712" y="58" width="114" height="114" rx="10"/></clipPath>
+      <clipPath id="gif-clip"><rect x="{fx}" y="{fy}" width="{fw}" height="{fh}" rx="3"/></clipPath>
     </defs>"""
 
-    # Outer canvas
-    b = rect(1, 1, 858, 1538, BG, 12, f'stroke="{LINE}" stroke-width="1"')
-    b += rect(1, 1, 858, 3, "url(#accent-top)", 2)
+    # Outer terminal sheet (seamless matte charcoal, hairline frame)
+    b = rect(0.5, 0.5, W - 1, total_h - 1, BG, 6, f'stroke="{BORDER}" stroke-width="1"')
 
-    # 1. Top micro-bar (y: 0..42)
-    b += f'<circle cx="28" cy="23" r="3.5" fill="{EMERALD}" class="pulse"/>'
-    b += text(USER, 40, 27, 12, INK, 700, MONO)
-    b += text("~/profile  ·  gh-actions", 834, 27, 11, DIM, 400, MONO, "end")
-    b += hline(44)
+    # ── Top index line (no fake filled window chrome) ─────────────────────────
+    b += txt(f"{login.lower()}@github", PAD, y_header, 11.5, SAGE, 700)
+    b += txt("  ~  man 7 profile", PAD + len(login) * 7.2 + 52, y_header, 11.5, DIM)
+    b += txt(f"rev:{now.strftime('%Y%m%d')}  ·  live telemetry", W - PAD, y_header, 10.5, DIM, 400, "end")
+    b += f'<path d="M{PAD} {y_header + 14}H{W - PAD}" stroke="{BORDER}" stroke-width="1"/>'
 
-    # 2. Hero / About section (y: 44..198) — edit bio text directly below
-    b += pixel(DISPLAY_NAME, 26, 66, 5, INK)
-    b += text("AI student at MIU  ·  Full-stack web developer.", 26, 126, 14, INK)
-    b += text("Completed the DEPI IBM Data Scientist program.", 26, 148, 13, MUTED)
-    b += text("> open to freelance web projects", 26, 178, 12, EMERALD, 400, MONO)
-    b += rect(260, 168, 7, 13, EMERALD, extra='class="blink"')
-    # Framed avatar with corner brackets
-    b += rect(710, 56, 118, 118, PANEL, 11, f'stroke="{LINE}"') + face
-    b += (
-        f'<path d="M706 72V52H726 M812 52H832V72 M706 158V178H726 M812 178H832V158" '
-        f'fill="none" stroke="{EMERALD}" stroke-width="2" stroke-linecap="round"/>'
+    # ── ASCII Wordmark banner ─────────────────────────────────────────────────
+    for i, line in enumerate(WORDMARK):
+        b += f'<g class="fade" style="animation-delay:{i * 0.04:.2f}s">'
+        b += txt(line, PAD, y_wordmark + 12 + i * 14, 10.6, INK, 400)
+        b += "</g>"
+    b += txt(
+        "// dynamic dossier generated from github graphql api  ·  zero static profile copy",
+        PAD,
+        y_wordmark + 104,
+        10.5,
+        DIM,
     )
-    b += hline(198)
 
-    # 3. KPI stats strip (y: 214..286)
-    kpis = [
-        ("commits", "COMMITS THIS YEAR", EMERALD, ""),
-        ("prs", "MERGED PRS", CYAN, ""),
-        ("stars", "TOTAL STARS", AMBER, ""),
-        ("best", "BEST STREAK", VIOLET, "D"),
-    ]
-    for i, (k, label, color, suffix) in enumerate(kpis):
-        x = 26 + i * 204
-        b += panel(x, 214, 194, 72, rx=8)
-        b += rect(x + 14, 214, 28, 3, color, rx=1)
-        val = str(d.get(k, "-")) + (suffix if d else "")
-        b += pixel(val, x + 16, 232, 4, INK)
-        b += text(label, x + 16, 274, 10, DIM, 400, MONO)
-    b += hline(302)
+    # ── 01 · NEOFETCH (Animated GIF + Live readout) ───────────────────────────
+    b += rule_line("01 · NEOFETCH", y_hero, f"{login.lower()}@github.com")
 
-    # 4. Contributions (31-day vertical bar chart) + Totals / Streaks (y: 302..522)
+    # Left: Animated portrait framed in clean corner ticks
+    b += rect(fx - 2, fy - 2, fw + 4, fh + 4, SURFACE, 4, f'stroke="{BORDER}"')
+    if portrait_uri:
+        b += f'<image x="{fx}" y="{fy}" width="{fw}" height="{fh}" preserveAspectRatio="xMidYMid slice" clip-path="url(#gif-clip)" href="{portrait_uri}"/>'
+    else:
+        for i, row in enumerate(FALLBACK_ASCII):
+            b += txt(row, fx + fw / 2, fy + 38 + i * 16, 11, SAGE, 400, "middle")
+    b += (
+        f'<path d="M{fx - 6} {fy + 10}V{fy - 6}H{fx + 10} '
+        f'M{fx + fw - 10} {fy - 6}H{fx + fw + 6}V{fy + 10} '
+        f'M{fx - 6} {fy + fh - 10}V{fy + fh + 6}H{fx + 10} '
+        f'M{fx + fw - 10} {fy + fh + 6}H{fx + fw + 6}V{fy + fh - 10}" '
+        f'fill="none" stroke="{SAGE}" stroke-width="1.2"/>'
+    )
+    b += txt(f"[ {login.lower()}.gif ]", fx + fw / 2, fy + fh + 22, 10, DIM, 400, "middle")
+
+    # Right: Live neofetch key/value pairs aligned cleanly to the portrait height
+    nx = 286
+    ny = y_hero + SEC_TOP + 10
+    b += txt(f"{login.lower()}@github", nx, ny, 13.5, SAGE, 700)
+    b += f'<path d="M{nx} {ny + 9}H{W - PAD}" stroke="{BORDER}" stroke-width="1"/>'
+
+    info_rows = []
+    if d:
+        info_rows.append(("name", d["name"], INK))
+        bio_lines = wrap_lines(d["bio"], 46, max_lines=2)
+        if bio_lines:
+            info_rows.append(("bio", bio_lines[0], MUTED))
+            for extra in bio_lines[1:]:
+                info_rows.append(("", extra, MUTED))
+        if d["location"]:
+            info_rows.append(("loc", d["location"], INK))
+        if d["company"]:
+            info_rows.append(("org", d["company"], INK))
+        info_rows.append(("uptime", fmt_age(d["created_at"]), INK))
+        info_rows.append(("repos", f"{d['public_repos']} public  ·  {d['stars']} stars  ·  {d['forks']} forks", INK))
+        info_rows.append(("social", f"{d['followers']} followers  ·  {d['following']} following", INK))
+        info_rows.append(("output", f"{d['commits_yr']} commits (yr)  ·  {d['merged_prs']} merged prs", BRASS))
+        if d["website"]:
+            info_rows.append(("web", d["website"].replace("https://", "").replace("http://", "").rstrip("/"), SAGE))
+    else:
+        info_rows = [
+            ("name", login, INK),
+            ("status", "waiting for GH_TOKEN / GitHub Actions sync", BRASS),
+            ("repos", "— public  ·  — stars  ·  — forks", MUTED),
+            ("social", "— followers  ·  — following", MUTED),
+            ("output", "— commits (yr)  ·  — merged prs", MUTED),
+        ]
+
+    for i, (k, v, color) in enumerate(info_rows[:9]):
+        ry = ny + 28 + i * 19
+        if k:
+            b += txt(f"{k:<8}", nx, ry, 11.5, SAGE, 600)
+            b += txt("::", nx + 64, ry, 11.5, DIM)
+        b += txt(trunc(v, 54), nx + 84, ry, 11.5, color)
+
+    swatches = [BG, "#2a312c", DIM, MUTED, INK, SAGE, BRASS, "#a66e6e"]
+    sy = fy + fh - 10
+    for i, c in enumerate(swatches):
+        b += rect(nx + i * 24, sy, 20, 10, c, 1, f'stroke="{BORDER}" stroke-width="0.6"')
+
+    # ── 02 · ACTIVITY (31-day histogram + Live totals) ────────────────────────
     last_31 = d.get("last_31") or []
     sum_31 = sum(c for _, c in last_31)
-    sub_31 = f"{sum_31} in the last 31 days" if d else "awaiting sync"
-    b += section_label("CONTRIBUTIONS", sub_31, 26, 326)
+    right_lbl = f"{sum_31} contribs in last 31d" if d else "awaiting sync"
+    b += rule_line("02 · ACTIVITY", y_activity, right_lbl)
+
+    ay = y_activity + SEC_TOP
     max_day = max((c for _, c in last_31), default=0)
-    peak_idx = next((i for i, (_, c) in enumerate(last_31) if c == max_day and c > 0), -1)
-    chart_base = 480
-    chart_max_h = 112
+    peak_i = next((i for i, (_, c) in enumerate(last_31) if c == max_day and c > 0), -1)
+    base_y = ay + 122
+    max_h = 104
     for i in range(31):
-        bx = 28 + i * 16
+        bx = PAD + 2 + i * 16.5
         c = last_31[i][1] if i < len(last_31) else 0
         if c > 0 and max_day > 0:
-            bh = max(8, round(c * chart_max_h / max_day))
-            b += f'<g class="in" style="animation-delay:{i * .018:.2f}s">'
-            b += rect(bx, chart_base - bh, 11, bh, "url(#bar-grad)", rx=2)
-            if i == peak_idx:
-                b += text(str(c), bx + 5.5, chart_base - bh - 6, 10, INK, 700, MONO, "middle")
+            bh = max(5, round(c * max_h / max_day))
+            col_fill = BRASS if i == peak_i else SAGE
+            b += f'<g class="fade" style="animation-delay:{i * 0.015:.2f}s">'
+            b += rect(bx, base_y - bh, 11, bh, col_fill, 1)
+            if i == peak_i:
+                b += txt(str(c), bx + 5.5, base_y - bh - 6, 10, BRASS, 700, "middle")
             b += "</g>"
         else:
-            b += rect(bx, chart_base - 2, 11, 2, LINE, rx=1)
-    b += hline(486, 26, 524, LINE)
-    start_lbl = fmt_short_date(last_31[0][0]) if last_31 else "-31d"
-    b += text(start_lbl, 26, 504, 10, DIM, 400, MONO)
-    b += text("today", 524, 504, 10, DIM, 400, MONO, "end")
+            b += rect(bx, base_y - 2, 11, 2, BORDER)
+    b += f'<path d="M{PAD} {base_y + 6}H{PAD + 516}" stroke="{BORDER}"/>'
+    d_start = last_31[0][0][5:] if last_31 else "-31d"
+    d_end = last_31[-1][0][5:] if last_31 else "today"
+    b += txt(d_start, PAD, base_y + 22, 10, DIM)
+    b += txt(d_end, PAD + 516, base_y + 22, 10, DIM, 400, "end")
 
-    b += vline(548, 314, 510)
-    b += section_label("TOTALS", "", 572, 326)
-    totals_rows = [
-        ("year", "contributions (12m)"),
-        ("current", "day streak, current"),
-        ("best", "day streak, best"),
+    # Right summary table inside a clean recessed panel
+    b += rect(572, ay, W - PAD - 572, act_h, SURFACE, 4, f'stroke="{BORDER}" stroke-width="1"')
+    stat_lines = [
+        ("contribs (12m)", str(d["year_total"]) if d else "—", INK),
+        ("commits (yr)", str(d["commits_yr"]) if d else "—", SAGE),
+        ("current streak", f"{d['current']}d" if d else "—", INK),
+        ("longest streak", f"{d['best']}d" if d else "—", BRASS),
+        ("merged prs", str(d["merged_prs"]) if d else "—", INK),
+        ("issues / repos", f"{d['issues']} / {d['repo_contribs']}" if d else "— / —", MUTED),
     ]
-    for i, (k, lbl) in enumerate(totals_rows):
-        ry = 354 + i * 40
-        v = str(d.get(k, "-"))
-        b += pixel(v, 572, ry, 3, INK)
-        b += text(lbl, 668, ry + 16, 12, MUTED, 400, MONO)
-    cur_s = d.get("current", 0)
-    best_s = max(d.get("best", 0), 1)
-    fill_w = min(192, round(192 * cur_s / best_s)) if d else 0
-    b += rect(572, 480, 192, 8, PANEL, rx=4, extra=f'stroke="{LINE}"')
-    if fill_w:
-        b += rect(572, 480, fill_w, 8, EMERALD, rx=4)
-    b += text(f"{cur_s}/{d.get('best', 0)}" if d else "-/-", 834, 488, 11, INK, 700, MONO, "end")
-    b += hline(522)
+    for i, (label, val, col) in enumerate(stat_lines):
+        ry = ay + 24 + i * 21
+        b += txt(f"{label:<15}", 590, ry, 11, MUTED)
+        b += txt(val, W - PAD - 18, ry, 11.5, col, 700, "end")
 
-    # 5. Languages (by bytes) + Open Source (merged PRs) (y: 522..724)
-    b += section_label("LANGUAGES", "by bytes", 26, 548)
+    # ── 03 · LANGUAGES & MATRIX (aligned to center gutter x=440) ──────────────
+    b += rule_line("03 · LANGUAGES & MATRIX", y_split, "by bytes · 24 weeks")
+
+    sy_top = y_split + SEC_TOP
     langs = d.get("langs") or []
     if langs:
-        for i, (name, pct, color) in enumerate(langs):
-            ly = 576 + i * 24
-            b += text(name.lower()[:12], 26, ly + 8, 11, MUTED, 400, MONO)
-            b += rect(120, ly, 240, 10, PANEL, rx=3, extra=f'stroke="{LINE}"')
-            lw = max(4, round(240 * pct / 100.0))
-            b += f'<g class="in" style="animation-delay:{i * .06:.2f}s">{rect(120, ly, lw, 10, color, rx=3)}</g>'
-            b += text(f"{pct:.1f}%", 424, ly + 8, 11, INK, 600, MONO, "end")
+        for i, (name, pct) in enumerate(langs):
+            ly = sy_top + 16 + i * 22
+            b += txt(f"{trunc(name.lower(), 12):<12}", PAD, ly, 11.5, INK)
+            b += txt(ascii_bar(pct, 16), PAD + 98, ly, 11.5, SAGE if i == 0 else MUTED)
+            b += txt(f"{pct:5.1f}%", 418, ly, 11, BRASS if i == 0 else INK, 600, "end")
     else:
-        b += text("$ waiting for live language stats", 26, 594, 12, DIM, 400, MONO)
+        b += txt("$ waiting for language telemetry...", PAD, sy_top + 28, 11.5, DIM)
 
-    b += vline(446, 534, 710)
-    b += section_label("OPEN SOURCE", "merged prs", 470, 548)
-    pr_val = str(d.get("prs", "-"))
-    b += pixel(pr_val, 470, 574, 4, INK)
-    b += text("merged pull requests", 552, 588, 13, INK, 600)
-    repos_cnt = f"{d['public_repos']} public repos" if d else "public non-fork repos"
-    b += text(repos_cnt, 552, 606, 11, DIM, 400, MONO)
-    pr_repos = d.get("top_pr_repos") or []
-    for i, (rname, stars, cnt) in enumerate(pr_repos):
-        ry = 640 + i * 24
-        short = rname if len(rname) <= 34 else rname[:31] + "..."
-        b += text(short, 470, ry, 11, CYAN, 400, MONO)
-        b += text(f"{stars}★", 784, ry, 11, DIM, 400, MONO, "end")
-        b += text(str(cnt), 834, ry, 11, INK, 700, MONO, "end")
-    if not pr_repos:
-        b += text("no merged PR breakdown yet", 470, 646, 11, DIM, 400, MONO)
-    b += hline(724)
+    b += f'<path d="M440 {sy_top}V{sy_top + split_h}" stroke="{BORDER}" stroke-width="1"/>'
 
-    # 6. Projects Showcase (2x3 grid, y: 724..1084) — edit PROJECTS list at top
-    b += section_label("PROJECTS", f"{len(PROJECTS)} selected", 26, 750)
-    for i, (title, l1, l2, tech, status, color) in enumerate(PROJECTS):
-        px = 26 + (i % 2) * 412
-        py = 768 + (i // 2) * 106
-        b += f'<g class="in" style="animation-delay:{i * .08:.2f}s">'
-        b += panel(px, py, 396, 94, rx=8)
-        b += rect(px, py + 12, 3, 70, color, rx=1.5)
-        b += rect(px + 14, py + 14, 46, 46, BG, rx=6, extra=f'stroke="{LINE}"')
-        b += identicon(title, px + 23, py + 23, 4, color)
-        b += text(title, px + 72, py + 28, 14, INK, 700, MONO)
-        b += text(l1, px + 72, py + 46, 11.5, MUTED)
-        b += text(l2, px + 72, py + 62, 11.5, MUTED)
-        b += f'<circle cx="{px + 20}" cy="{py + 78}" r="3" fill="{color}"/>'
-        b += text(status, px + 29, py + 82, 10.5, color, 600, MONO)
-        b += text(tech, px + 382, py + 82, 10.5, DIM, 400, MONO, "end")
-        b += "</g>"
-    b += hline(1092)
+    mx, my = 466, sy_top + 4
+    weeks_24 = d.get("weeks_24") or []
+    m_top = max((day["contributionCount"] for w in weeks_24 for day in w["contributionDays"]), default=0) or 1
+    shades = [SURFACE, "#1e3a29", "#2f6b47", SAGE, BRASS]
+    for wi in range(24):
+        w_days = {day["weekday"]: day["contributionCount"] for day in weeks_24[wi]["contributionDays"]} if wi < len(weeks_24) else {}
+        for dow in range(7):
+            cnt = w_days.get(dow, 0)
+            idx = 0 if cnt == 0 else min(4, 1 + (cnt * 3) // m_top)
+            b += rect(mx + wi * 16.0, my + dow * 16.0, 12.5, 12.5, shades[idx], 1.5, f'stroke="{BORDER}" stroke-width="0.5"')
+    b += txt("less", mx, my + 132, 10, DIM)
+    for i, c in enumerate(shades):
+        b += rect(mx + 34 + i * 14, my + 123, 10, 10, c, 1, f'stroke="{BORDER}" stroke-width="0.5"')
+    b += txt("more", mx + 108, my + 132, 10, DIM)
 
-    # 7. Stack / Toolbox (y: 1092..1262) — edit STACK list at top
-    total_tools = sum(len(tools) for _, tools in STACK)
-    b += section_label("STACK", f"{total_tools} tools", 26, 1118)
-    cat_colors = [EMERALD, CYAN, AMBER, VIOLET, EMERALD]
-    for i, (cat, tools) in enumerate(STACK):
-        sy = 1138 + i * 26
-        c = cat_colors[i % len(cat_colors)]
-        b += f'<circle cx="30" cy="{sy + 10}" r="2.5" fill="{c}"/>'
-        b += text(cat, 40, sy + 14, 11, MUTED, 600, MONO)
-        tx = 136
-        for t in tools:
-            w = round(len(t) * 7.2) + 20
-            b += rect(tx, sy, w, 20, PANEL, rx=5, extra=f'stroke="{LINE}"')
-            b += text(t, tx + w / 2, sy + 14, 10.5, INK, 400, MONO, "middle")
-            tx += w + 7
-    b += hline(1276)
+    # ── 04 · PINNED REPOS (aligned to same center gutter x=440) ───────────────
+    b += rule_line("04 · PINNED REPOS", y_repos, f"{len(pinned)} shown · pinnedItems" if pinned else "pinnedItems")
+    ry_top = y_repos + SEC_TOP
+    if pinned:
+        for i, repo in enumerate(pinned):
+            col_i, row_i = i % 2, i // 2
+            rx = PAD if col_i == 0 else 448
+            ry = ry_top + row_i * 108
+            rw, rh = 400, 96
+            b += f'<g class="fade" style="animation-delay:{i * 0.06:.2f}s">'
+            b += rect(rx, ry, rw, rh, SURFACE, 4, f'stroke="{BORDER}" stroke-width="1"')
+            title = trunc(repo["name"], 32)
+            b += txt(f"▸ {title}", rx + 14, ry + 24, 12.5, SAGE, 700)
+            pushed = (repo.get("pushedAt") or "")[:7]
+            b += txt(pushed, rx + rw - 14, ry + 24, 10, DIM, 400, "end")
 
-    # 8. Commit milestone bar + Latest commits (y: 1276..1492)
-    b += section_label("TOTAL COMMITS", f"past 12 months  ·  synced {synced_short}", 26, 1300)
-    commits_yr = d.get("commits", 0)
-    milestone, mile_lbl = fmt_milestone(commits_yr)
-    b += pixel(str(d.get("commits", "-")), 26, 1318, 4, INK)
-    b += text("commits this year", 122, 1338, 12, MUTED, 400, MONO)
-    bar_w = 720
-    mile_fill = min(bar_w, round(bar_w * commits_yr / milestone)) if d else 0
-    b += rect(26, 1356, bar_w, 12, PANEL, rx=3, extra=f'stroke="{LINE}"')
-    if mile_fill:
-        b += rect(26, 1356, mile_fill, 12, "url(#mile-grad)", rx=3)
-    # Subtle quarter tick marks on the milestone bar
-    for q in (1, 2, 3):
-        qx = 26 + q * bar_w // 4
-        b += f'<path d="M{qx} 1356V1368" stroke="{BG}" stroke-width="1.5"/>'
-    mile_text = f"{commits_yr}/{mile_lbl}" if d else f"-/{mile_lbl}"
-    b += text(mile_text, 834, 1366, 12, INK, 700, MONO, "end")
+            desc_lines = wrap_lines(repo.get("description") or "No description provided.", 50, max_lines=2)
+            for li, dl in enumerate(desc_lines):
+                b += txt(dl, rx + 14, ry + 45 + li * 16, 11, MUTED)
 
-    log = d.get("log") or []
-    for i, (when, repo, msg) in enumerate(log):
-        ry = 1402 + i * 22
-        msg_cut = msg if len(msg) <= 56 else msg[:53] + "..."
-        b += f'<g class="in" style="animation-delay:{.25 + i * .1:.2f}s">'
-        b += text(when[:10], 26, ry, 11, DIM, 400, MONO)
-        b += text(repo[:22], 112, ry, 11, CYAN, 600, MONO)
-        b += text(msg_cut, 290, ry, 11, MUTED, 400, MONO)
-        b += "</g>"
-    if not log:
-        b += text("$ waiting for the first GitHub Actions sync", 26, 1412, 12, EMERALD, 400, MONO)
+            lang_name = ((repo.get("primaryLanguage") or {}).get("name") or "—").lower()
+            stars = repo.get("stargazerCount", 0)
+            forks = repo.get("forkCount", 0)
+            b += txt(lang_name, rx + 14, ry + 84, 10.5, INK)
+            b += txt(f"★ {stars}   ⑂ {forks}", rx + rw - 14, ry + 84, 10.5, BRASS if stars else DIM, 500, "end")
+            b += "</g>"
+    else:
+        b += rect(PAD, ry_top, INNER_W, repos_h, SURFACE, 4, f'stroke="{BORDER}"')
+        b += txt("$ waiting for pinnedItems from GitHub Actions...", PAD + 18, ry_top + 41, 11.5, DIM)
 
-    # 9. Footer strip (y: 1492..1538)
-    b += hline(1494)
-    b += text("regenerated every 6h by github actions", 26, 1519, 10, FAINT, 400, MONO)
-    b += text(f"last sync {synced_full}", 834, 1519, 10, FAINT, 400, MONO, "end")
+    # ── 05 · GIT LOG (--graph --oneline) ──────────────────────────────────────
+    b += rule_line("05 · GIT LOG", y_gitlog, f"latest {len(log)} commits" if log else "--graph --oneline")
+    gy_top = y_gitlog + SEC_TOP
+    if log:
+        for i, (when, sha, repo_name, msg) in enumerate(log):
+            ly = gy_top + 12 + i * 32
+            b += f'<g class="fade" style="animation-delay:{0.15 + i * 0.06:.2f}s">'
+            b += txt("*", PAD + 4, ly, 13, SAGE, 700)
+            if i < len(log) - 1:
+                b += txt("|", PAD + 4, ly + 16, 11, BORDER)
+            b += txt(sha or "-------", PAD + 22, ly, 11, BRASS, 600)
+            b += txt(f"({trunc(repo_name, 20)})", PAD + 88, ly, 11, SAGE)
+            b += txt(trunc(msg, 46), PAD + 266, ly, 11, INK)
+            b += txt(when[:10], W - PAD, ly, 10.5, DIM, 400, "end")
+            b += "</g>"
+    else:
+        b += txt("$ waiting for commit history from GitHub Actions...", PAD, gy_top + 16, 11.5, DIM)
 
-    # Inline CSS animations (automatically disabled for reduced-motion preference)
+    # ── Footer rule ───────────────────────────────────────────────────────────
+    b += f'<path d="M{PAD} {y_footer}H{W - PAD}" stroke="{BORDER}" stroke-width="1"/>'
+    b += txt("auto-generated every 6h via github actions  ·  zero external deps", PAD, y_footer + 25, 10, DIM)
+    b += txt(f"synced {synced}", W - PAD, y_footer + 25, 10, DIM, 400, "end")
+
     css = (
-        ".in{animation:in .5s ease-out backwards}"
-        "@keyframes in{from{opacity:0;transform:translateY(6px)}}"
-        ".blink{animation:blink 1.1s steps(1) infinite}"
-        "@keyframes blink{50%{opacity:0}}"
-        ".pulse{animation:pulse 2.4s ease-in-out infinite}"
-        "@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}"
-        "@media(prefers-reduced-motion:reduce){.in,.blink,.pulse{animation:none}}"
+        ".fade{animation:fade .45s ease-out backwards}"
+        "@keyframes fade{from{opacity:0;transform:translateY(4px)}}"
+        "@media(prefers-reduced-motion:reduce){.fade{animation:none}}"
     )
     return (
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="860" height="1540" '
-        f'viewBox="0 0 860 1540">{defs}<style>{css}</style>{b}</svg>'
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{total_h}" '
+        f'viewBox="0 0 {W} {total_h}">{defs}<style>{css}</style>{b}</svg>'
     )
 
 
 if __name__ == "__main__":
     OUT.parent.mkdir(exist_ok=True)
-    OUT.write_text(render(fetch(), avatar()), encoding="utf-8")
+    OUT.write_text(render(fetch(), load_portrait()), encoding="utf-8")
