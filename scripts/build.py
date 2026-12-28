@@ -458,8 +458,13 @@ def render(data, portrait_uri):
       <clipPath id="gif-clip"><rect x="{fx}" y="{fy}" width="{fw}" height="{fh}" rx="3"/></clipPath>
     </defs>"""
 
-    # Outer terminal sheet (seamless matte charcoal, hairline frame)
-    b = rect(0.5, 0.5, W - 1, total_h - 1, BG, 6, f'stroke="{BORDER}" stroke-width="1"')
+    # Seamless top sheet: rounded top corners, open flat bottom edge to join repo-*.svg rows
+    r = 6
+    b = (
+        f'<path d="M0.5 {total_h}V{r}A{r} {r} 0 0 1 {r} 0.5H{W - r}A{r} {r} 0 0 1 {W - 0.5} {r}V{total_h}Z" '
+        f'fill="{BG}" stroke="{BORDER}" stroke-width="1"/>'
+        f'<line x1="1" y1="{total_h - 0.5}" x2="{W - 1}" y2="{total_h - 0.5}" stroke="{BG}" stroke-width="2"/>'
+    )
 
     # ── Top index line (no fake filled window chrome) ─────────────────────────
     b += '<g class="fade" style="animation-delay:0.00s">'
@@ -657,34 +662,46 @@ def render(data, portrait_uri):
     )
 
 
-def render_repo_card(repo, delay=0.0):
-    """Render one standalone clickable pinned-repository SVG card."""
-    w, h = 432, 102
+def render_repo_card(repo, side="left", is_last_row=False, delay=0.0):
+    """Render one half-sheet (440px) clickable pinned-repository SVG seamlessly joining profile.svg."""
+    w = W // 2  # 440px — two cards side by side equal 880px exactly
+    top_pad = 4
+    card_h = 96
+    bot_pad = 20 if is_last_row else 8
+    h = top_pad + card_h + bot_pad
+
+    # Match profile.svg outer PAD=32 and shared x=440 center gutter (8px half-gutter each side)
+    if side == "left":
+        cx, cw = PAD, 400           # 32..432 (8px to center seam)
+        outer_line = f'<line x1="0.5" y1="0" x2="0.5" y2="{h}" stroke="{BORDER}" stroke-width="1"/>'
+    else:
+        cx, cw = 8, 400             # 8..408 (32px to right edge)
+        outer_line = f'<line x1="{w - 0.5}" y1="0" x2="{w - 0.5}" y2="{h}" stroke="{BORDER}" stroke-width="1"/>'
+
     css = (
         ".fade{animation:fade .45s ease-out backwards}"
         "@keyframes fade{from{opacity:0;transform:translateY(4px)}}"
         "@media(prefers-reduced-motion:reduce){.fade{animation:none}}"
     )
-    title = trunc(repo["name"], 34)
+    title = trunc(repo["name"], 32)
     pushed = (repo.get("pushedAt") or "")[:7]
-    desc_lines = wrap_lines(repo.get("description") or "No description provided.", 52, max_lines=2)
+    desc_lines = wrap_lines(repo.get("description") or "No description provided.", 50, max_lines=2)
     lang_name = ((repo.get("primaryLanguage") or {}).get("name") or "—").lower()
     stars = repo.get("stargazerCount", 0)
     forks = repo.get("forkCount", 0)
 
     parts = [
+        rect(0, 0, w, h, BG),
+        outer_line,
         f'<g class="fade" style="animation-delay:{delay:.2f}s">',
-        rect(0.5, 0.5, w - 1, h - 1, SURFACE, 5, f'stroke="{BORDER}" stroke-width="1"'),
-        # Subtle corner ticks matching the NEOFETCH portrait frame & link cards
-        f'<path d="M0 9V0H9 M{w - 9} 0H{w}V9 M0 {h - 9}V{h}H9 M{w - 9} {h}H{w}V{h - 9}" '
-        f'fill="none" stroke="{SAGE}" stroke-width="1.2"/>',
-        txt(f"▸ {title}", 16, 26, 12.5, SAGE, 700),
-        txt(f"{pushed}  ↗", w - 16, 26, 10, DIM, 400, "end"),
+        rect(cx, top_pad, cw, card_h, SURFACE, 4, f'stroke="{BORDER}" stroke-width="1"'),
+        txt(f"▸ {title}", cx + 14, top_pad + 24, 12.5, SAGE, 700),
+        txt(f"{pushed}  ↗", cx + cw - 14, top_pad + 24, 10, DIM, 400, "end"),
     ]
     for li, dl in enumerate(desc_lines):
-        parts.append(txt(dl, 16, 48 + li * 16, 11, MUTED))
-    parts.append(txt(lang_name, 16, 88, 10.5, INK))
-    parts.append(txt(f"★ {stars}   ⑂ {forks}", w - 16, 88, 10.5, BRASS if stars else DIM, 500, "end"))
+        parts.append(txt(dl, cx + 14, top_pad + 45 + li * 16, 11, MUTED))
+    parts.append(txt(lang_name, cx + 14, top_pad + 84, 10.5, INK))
+    parts.append(txt(f"★ {stars}   ⑂ {forks}", cx + cw - 14, top_pad + 84, 10.5, BRASS if stars else DIM, 500, "end"))
     parts.append("</g>")
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" '
@@ -693,18 +710,24 @@ def render_repo_card(repo, delay=0.0):
 
 
 def render_gitlog(data):
-    """Render the bottom dossier SVG (05 · GIT LOG + footer)."""
+    """Render the bottom dossier SVG (05 · GIT LOG + footer), seamlessly joined below repo-*.svg."""
     d = data or {}
     now = dt.datetime.now(dt.timezone.utc)
     synced = now.strftime("%Y-%m-%d %H:%M utc")
     log = d.get("log") or []
 
-    y_gitlog = 22
+    y_gitlog = 12
     gitlog_h = max(1, len(log)) * 32 - 10 if log else 26
     y_footer = y_gitlog + SEC_TOP + gitlog_h + SEC_BOT
     total_h = y_footer + 40
 
-    b = rect(0.5, 0.5, W - 1, total_h - 1, BG, 6, f'stroke="{BORDER}" stroke-width="1"')
+    # Seamless bottom sheet: open flat top edge, rounded bottom corners
+    r = 6
+    b = (
+        f'<path d="M0.5 0V{total_h - r}A{r} {r} 0 0 0 {r} {total_h - 0.5}H{W - r}A{r} {r} 0 0 0 {W - 0.5} {total_h - r}V0Z" '
+        f'fill="{BG}" stroke="{BORDER}" stroke-width="1"/>'
+        f'<line x1="1" y1="0.5" x2="{W - 1}" y2="0.5" stroke="{BG}" stroke-width="2"/>'
+    )
 
     b += '<g class="fade" style="animation-delay:0.05s">'
     b += rule_line("05 · GIT LOG", y_gitlog, f"latest {len(log)} contribution events" if log else "contribution activity")
@@ -747,7 +770,7 @@ def render_gitlog(data):
 
 
 def update_readme_pinned(pinned):
-    """Rewrite the clickable pinned-repo cards block inside README.md between markers."""
+    """Rewrite the seamless clickable pinned-repo rows inside README.md between markers."""
     if not pinned or not README_PATH.exists():
         return
     content = README_PATH.read_text(encoding="utf-8")
@@ -762,10 +785,10 @@ def update_readme_pinned(pinned):
             url = repo.get("url") or f"https://github.com/{USER}/{repo['name']}"
             alt = escape(repo["name"])
             links.append(
-                f'    <a href="{escape(url)}" target="_blank" rel="noopener noreferrer">'
-                f'<img src="assets/repo-{idx}.svg" width="49%" alt="{alt}"></a>'
+                f'<a href="{escape(url)}" target="_blank" rel="noopener noreferrer">'
+                f'<img src="assets/repo-{idx}.svg" width="50%" alt="{alt}"></a>'
             )
-        rows.append("  <p>\n" + "\n".join(links) + "\n  </p>")
+        rows.append("  " + "".join(links) + "<br>")
     block = f"{PINNED_START}\n" + "\n".join(rows) + f"\n  {PINNED_END}"
     before, rest = content.split(PINNED_START, 1)
     _, after = rest.split(PINNED_END, 1)
@@ -809,11 +832,14 @@ if __name__ == "__main__":
     GITLOG_OUT.write_text(render_gitlog(data), encoding="utf-8")
     if data and data.get("pinned"):
         pinned = data["pinned"]
+        total_rows = (len(pinned) + 1) // 2
         for old in ASSETS_DIR.glob("repo-*.svg"):
             old.unlink()
         for i, repo in enumerate(pinned):
+            side = "left" if i % 2 == 0 else "right"
+            is_last_row = (i // 2) == total_rows - 1
             (ASSETS_DIR / f"repo-{i + 1}.svg").write_text(
-                render_repo_card(repo, delay=i * 0.06),
+                render_repo_card(repo, side=side, is_last_row=is_last_row, delay=i * 0.06),
                 encoding="utf-8",
             )
         update_readme_pinned(pinned)
