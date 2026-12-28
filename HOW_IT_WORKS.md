@@ -35,8 +35,10 @@ flowchart LR
 3. **Activity `[31-day histogram]` + Totals** — 31-day bar chart with peak highlight beside 12m contributions, yearly commits, current/longest streak, merged PRs, and issues/repos.
 4. **Languages `[by bytes]` + 24-week matrix** — Top 6 languages with ASCII bar meters (`████░░░░`) beside a compact 24-week contribution density grid.
 5. **Pinned Repos `[github pinnedItems]`** — Automatically pulls your pinned GitHub repositories (tops up with most recently pushed public non-fork repos if fewer than 6 are pinned), showing name, description, primary language, stars, forks, and last push month.
-6. **Git Log `[--graph --oneline]`** — Latest 5 commits authored by you across public non-fork repos (excluding this profile repo), with real short SHAs, repo name, commit headline, and date.
+6. **Git Log `[contribution activity]`** — Latest 6 public commits and PRs across **all** repositories you contributed to (owned, collaborator, and external) via `contributionsCollection.commitContributionsByRepository` and `pullRequestContributions`, showing short SHA or `PR#`, repo name, title, and date.
 7. **Footer** — Refresh cadence and UTC sync timestamp.
+
+> **Note on private contributions:** GitHub's built-in `GITHUB_TOKEN` only counts **public** contributions in `contributionsCollection`. If you want private contributions included in your total count to match your logged-in profile page exactly, add a personal access token with `read:user` scope as a repository secret and pass it as `GH_TOKEN`.
 
 ## Common Edits
 

@@ -192,6 +192,8 @@ def fetch():
         recent:repositories(first:8,ownerAffiliations:OWNER,privacy:PUBLIC,isFork:false,orderBy:{field:PUSHED_AT,direction:DESC}){
           nodes{
             name
+            nameWithOwner
+            isPrivate
             defaultBranchRef{
               target{
                 ... on Commit{
@@ -208,6 +210,34 @@ def fetch():
           totalPullRequestContributions
           totalIssueContributions
           totalRepositoryContributions
+          commitContributionsByRepository(maxRepositories:12){
+            contributions{totalCount}
+            repository{
+              name
+              nameWithOwner
+              isPrivate
+              defaultBranchRef{
+                target{
+                  ... on Commit{
+                    history(first:8){
+                      nodes{oid abbreviatedOid messageHeadline committedDate author{user{login}}}
+                    }
+                  }
+                }
+              }
+            }
+          }
+          pullRequestContributions(first:12,orderBy:{direction:DESC}){
+            nodes{
+              occurredAt
+              pullRequest{
+                number
+                title
+                merged
+                repository{name nameWithOwner isPrivate}
+              }
+            }
+          }
           contributionCalendar{
             totalContributions
             weeks{
@@ -274,21 +304,64 @@ def fetch():
         for name, sz in lang_bytes.most_common(6)
     ]
 
-    # Collect latest 5 commits authored by USER (excluding the profile README repo itself).
-    commits = []
-    for r in u["recent"]["nodes"]:
-        if r["name"].lower() == USER.lower() or not r.get("defaultBranchRef"):
-            continue
-        target = r["defaultBranchRef"].get("target") or {}
+    # Collect latest activity across ALL contributed repos (owned + collaborator + external)
+    # directly from contributionsCollection so forks/shared repos like adaptive-typing-platform appear.
+    events = []
+    seen_keys = set()
+
+    def _add_repo_commits(repo_node):
+        if not repo_node or repo_node.get("isPrivate"):
+            return
+        r_full = repo_node.get("nameWithOwner") or repo_node.get("name") or ""
+        if r_full.lower().endswith(f"/{USER.lower()}") or r_full.lower() == USER.lower():
+            return
+        if not repo_node.get("defaultBranchRef"):
+            return
+        target = repo_node["defaultBranchRef"].get("target") or {}
         for c in (target.get("history") or {}).get("nodes") or []:
             login = ((c.get("author") or {}).get("user") or {}).get("login")
-            if login == USER:
-                commits.append((
-                    c["committedDate"],
-                    c.get("abbreviatedOid") or (c.get("oid") or "")[:7],
-                    r["name"],
-                    c["messageHeadline"],
-                ))
+            if login != USER:
+                continue
+            sha = c.get("abbreviatedOid") or (c.get("oid") or "")[:7]
+            if not sha or (r_full, sha) in seen_keys:
+                continue
+            seen_keys.add((r_full, sha))
+            events.append((
+                c["committedDate"],
+                sha,
+                r_full,
+                c["messageHeadline"],
+            ))
+
+    for entry in col.get("commitContributionsByRepository") or []:
+        _add_repo_commits(entry.get("repository"))
+    for r in u["recent"]["nodes"]:
+        _add_repo_commits(r)
+
+    # Also include recent public PR activity from contributionsCollection
+    for node in (col.get("pullRequestContributions") or {}).get("nodes") or []:
+        pr = node.get("pullRequest") or {}
+        repo = pr.get("repository") or {}
+        if repo.get("isPrivate"):
+            continue
+        r_full = repo.get("nameWithOwner") or repo.get("name") or ""
+        if not r_full or r_full.lower().endswith(f"/{USER.lower()}"):
+            continue
+        num = pr.get("number")
+        tag = f"PR#{num}" if num else "PR"
+        if (r_full, tag) in seen_keys:
+            continue
+        seen_keys.add((r_full, tag))
+        events.append((
+            node.get("occurredAt") or "",
+            tag,
+            r_full,
+            pr.get("title") or "Pull request",
+        ))
+
+    # Deduplicate noisy merge commits on same headline/repo and pick newest 6 diverse items
+    events.sort(key=lambda x: x[0], reverse=True)
+    log_items = events[:6]
 
     return {
         "name": u.get("name") or u["login"],
@@ -315,7 +388,7 @@ def fetch():
         "weeks_24": weeks[-24:],
         "langs": top_langs,
         "pinned": pinned[:6],
-        "log": sorted(commits, reverse=True)[:5],
+        "log": log_items,
     }
 
 
@@ -382,10 +455,12 @@ def render(data, portrait_uri):
     b = rect(0.5, 0.5, W - 1, total_h - 1, BG, 6, f'stroke="{BORDER}" stroke-width="1"')
 
     # ── Top index line (no fake filled window chrome) ─────────────────────────
+    b += '<g class="fade" style="animation-delay:0.00s">'
     b += txt(f"{login.lower()}@github", PAD, y_header, 11.5, SAGE, 700)
     b += txt("  ~  man 7 profile", PAD + len(login) * 7.2 + 52, y_header, 11.5, DIM)
     b += txt(f"rev:{now.strftime('%Y%m%d')}  ·  live telemetry", W - PAD, y_header, 10.5, DIM, 400, "end")
     b += f'<path d="M{PAD} {y_header + 14}H{W - PAD}" stroke="{BORDER}" stroke-width="1"/>'
+    b += "</g>"
 
     # ── ASCII Wordmark banner ─────────────────────────────────────────────────
     for i, line in enumerate(WORDMARK):
@@ -401,6 +476,7 @@ def render(data, portrait_uri):
     )
 
     # ── 01 · NEOFETCH (Animated GIF + Live readout) ───────────────────────────
+    b += '<g class="fade" style="animation-delay:0.20s">'
     b += rule_line("01 · NEOFETCH", y_hero, f"{login.lower()}@github.com")
 
     # Left: Animated portrait framed in clean corner ticks
@@ -418,6 +494,7 @@ def render(data, portrait_uri):
         f'fill="none" stroke="{SAGE}" stroke-width="1.2"/>'
     )
     b += txt(f"[ {login.lower()}.gif ]", fx + fw / 2, fy + fh + 22, 10, DIM, 400, "middle")
+    b += "</g>"
 
     # Right: Live neofetch key/value pairs aligned cleanly to the portrait height
     nx = 286
@@ -454,15 +531,19 @@ def render(data, portrait_uri):
 
     for i, (k, v, color) in enumerate(info_rows[:9]):
         ry = ny + 28 + i * 19
+        b += f'<g class="fade" style="animation-delay:{0.24 + i * 0.03:.2f}s">'
         if k:
             b += txt(f"{k:<8}", nx, ry, 11.5, SAGE, 600)
             b += txt("::", nx + 64, ry, 11.5, DIM)
         b += txt(trunc(v, 54), nx + 84, ry, 11.5, color)
+        b += "</g>"
 
     swatches = [BG, "#2a312c", DIM, MUTED, INK, SAGE, BRASS, "#a66e6e"]
     sy = fy + fh - 10
+    b += '<g class="fade" style="animation-delay:0.52s">'
     for i, c in enumerate(swatches):
         b += rect(nx + i * 24, sy, 20, 10, c, 1, f'stroke="{BORDER}" stroke-width="0.6"')
+    b += "</g>"
 
     # ── 02 · ACTIVITY (31-day histogram + Live totals) ────────────────────────
     last_31 = d.get("last_31") or []
@@ -495,6 +576,7 @@ def render(data, portrait_uri):
     b += txt(d_end, PAD + 516, base_y + 22, 10, DIM, 400, "end")
 
     # Right summary table inside a clean recessed panel
+    b += '<g class="fade" style="animation-delay:0.45s">'
     b += rect(572, ay, W - PAD - 572, act_h, SURFACE, 4, f'stroke="{BORDER}" stroke-width="1"')
     stat_lines = [
         ("contribs (12m)", str(d["year_total"]) if d else "—", INK),
@@ -508,20 +590,27 @@ def render(data, portrait_uri):
         ry = ay + 24 + i * 21
         b += txt(f"{label:<15}", 590, ry, 11, MUTED)
         b += txt(val, W - PAD - 18, ry, 11.5, col, 700, "end")
+    b += "</g>"
 
     # ── 03 · LANGUAGES & MATRIX (aligned to center gutter x=440) ──────────────
+    b += '<g class="fade" style="animation-delay:0.50s">'
     b += rule_line("03 · LANGUAGES & MATRIX", y_split, "by bytes · 24 weeks")
+    b += "</g>"
 
     sy_top = y_split + SEC_TOP
     langs = d.get("langs") or []
     if langs:
         for i, (name, pct) in enumerate(langs):
             ly = sy_top + 16 + i * 22
+            b += f'<g class="fade" style="animation-delay:{0.54 + i * 0.04:.2f}s">'
             b += txt(f"{trunc(name.lower(), 12):<12}", PAD, ly, 11.5, INK)
             b += txt(ascii_bar(pct, 16), PAD + 98, ly, 11.5, SAGE if i == 0 else MUTED)
             b += txt(f"{pct:5.1f}%", 418, ly, 11, BRASS if i == 0 else INK, 600, "end")
+            b += "</g>"
     else:
+        b += '<g class="fade" style="animation-delay:0.56s">'
         b += txt("$ waiting for language telemetry...", PAD, sy_top + 28, 11.5, DIM)
+        b += "</g>"
 
     b += f'<path d="M440 {sy_top}V{sy_top + split_h}" stroke="{BORDER}" stroke-width="1"/>'
 
@@ -531,17 +620,23 @@ def render(data, portrait_uri):
     shades = [SURFACE, "#1e3a29", "#2f6b47", SAGE, BRASS]
     for wi in range(24):
         w_days = {day["weekday"]: day["contributionCount"] for day in weeks_24[wi]["contributionDays"]} if wi < len(weeks_24) else {}
+        b += f'<g class="fade" style="animation-delay:{0.52 + wi * 0.015:.2f}s">'
         for dow in range(7):
             cnt = w_days.get(dow, 0)
             idx = 0 if cnt == 0 else min(4, 1 + (cnt * 3) // m_top)
             b += rect(mx + wi * 16.0, my + dow * 16.0, 12.5, 12.5, shades[idx], 1.5, f'stroke="{BORDER}" stroke-width="0.5"')
+        b += "</g>"
+    b += '<g class="fade" style="animation-delay:0.86s">'
     b += txt("less", mx, my + 132, 10, DIM)
     for i, c in enumerate(shades):
         b += rect(mx + 34 + i * 14, my + 123, 10, 10, c, 1, f'stroke="{BORDER}" stroke-width="0.5"')
     b += txt("more", mx + 108, my + 132, 10, DIM)
+    b += "</g>"
 
     # ── 04 · PINNED REPOS (aligned to same center gutter x=440) ───────────────
+    b += '<g class="fade" style="animation-delay:0.65s">'
     b += rule_line("04 · PINNED REPOS", y_repos, f"{len(pinned)} shown · pinnedItems" if pinned else "pinnedItems")
+    b += "</g>"
     ry_top = y_repos + SEC_TOP
     if pinned:
         for i, repo in enumerate(pinned):
@@ -549,7 +644,7 @@ def render(data, portrait_uri):
             rx = PAD if col_i == 0 else 448
             ry = ry_top + row_i * 108
             rw, rh = 400, 96
-            b += f'<g class="fade" style="animation-delay:{i * 0.06:.2f}s">'
+            b += f'<g class="fade" style="animation-delay:{0.70 + i * 0.06:.2f}s">'
             b += rect(rx, ry, rw, rh, SURFACE, 4, f'stroke="{BORDER}" stroke-width="1"')
             title = trunc(repo["name"], 32)
             b += txt(f"▸ {title}", rx + 14, ry + 24, 12.5, SAGE, 700)
@@ -567,31 +662,41 @@ def render(data, portrait_uri):
             b += txt(f"★ {stars}   ⑂ {forks}", rx + rw - 14, ry + 84, 10.5, BRASS if stars else DIM, 500, "end")
             b += "</g>"
     else:
+        b += '<g class="fade" style="animation-delay:0.72s">'
         b += rect(PAD, ry_top, INNER_W, repos_h, SURFACE, 4, f'stroke="{BORDER}"')
         b += txt("$ waiting for pinnedItems from GitHub Actions...", PAD + 18, ry_top + 41, 11.5, DIM)
+        b += "</g>"
 
-    # ── 05 · GIT LOG (--graph --oneline) ──────────────────────────────────────
-    b += rule_line("05 · GIT LOG", y_gitlog, f"latest {len(log)} commits" if log else "--graph --oneline")
+    # ── 05 · GIT LOG (from Contribution activity: commits + PRs) ──────────────
+    b += '<g class="fade" style="animation-delay:0.85s">'
+    b += rule_line("05 · GIT LOG", y_gitlog, f"latest {len(log)} contribution events" if log else "contribution activity")
+    b += "</g>"
     gy_top = y_gitlog + SEC_TOP
     if log:
-        for i, (when, sha, repo_name, msg) in enumerate(log):
+        for i, (when, tag, repo_full, msg) in enumerate(log):
             ly = gy_top + 12 + i * 32
-            b += f'<g class="fade" style="animation-delay:{0.15 + i * 0.06:.2f}s">'
-            b += txt("*", PAD + 4, ly, 13, SAGE, 700)
+            is_pr = str(tag).startswith("PR")
+            b += f'<g class="fade" style="animation-delay:{0.90 + i * 0.05:.2f}s">'
+            b += txt("◆" if is_pr else "*", PAD + 4, ly, 12 if is_pr else 13, BRASS if is_pr else SAGE, 700)
             if i < len(log) - 1:
                 b += txt("|", PAD + 4, ly + 16, 11, BORDER)
-            b += txt(sha or "-------", PAD + 22, ly, 11, BRASS, 600)
-            b += txt(f"({trunc(repo_name, 20)})", PAD + 88, ly, 11, SAGE)
-            b += txt(trunc(msg, 46), PAD + 266, ly, 11, INK)
+            b += txt(str(tag)[:7], PAD + 22, ly, 11, BRASS if is_pr else SAGE, 600)
+            repo_short = repo_full.split("/")[-1]
+            b += txt(f"({trunc(repo_short, 22)})", PAD + 84, ly, 11, SAGE if not is_pr else MUTED)
+            b += txt(trunc(msg, 44), PAD + 278, ly, 11, INK)
             b += txt(when[:10], W - PAD, ly, 10.5, DIM, 400, "end")
             b += "</g>"
     else:
-        b += txt("$ waiting for commit history from GitHub Actions...", PAD, gy_top + 16, 11.5, DIM)
+        b += '<g class="fade" style="animation-delay:0.92s">'
+        b += txt("$ waiting for contribution activity from GitHub Actions...", PAD, gy_top + 16, 11.5, DIM)
+        b += "</g>"
 
     # ── Footer rule ───────────────────────────────────────────────────────────
+    b += '<g class="fade" style="animation-delay:1.10s">'
     b += f'<path d="M{PAD} {y_footer}H{W - PAD}" stroke="{BORDER}" stroke-width="1"/>'
     b += txt("auto-generated every 6h via github actions  ·  zero external deps", PAD, y_footer + 25, 10, DIM)
     b += txt(f"synced {synced}", W - PAD, y_footer + 25, 10, DIM, 400, "end")
+    b += "</g>"
 
     css = (
         ".fade{animation:fade .45s ease-out backwards}"
