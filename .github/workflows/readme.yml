@@ -1,6 +1,6 @@
 name: Update profile README
 on:
-  schedule: [{cron: "17 3 * * *"}]
+  schedule: [{cron: "0 */6 * * *"}]
   workflow_dispatch:
   push:
     paths: ["scripts/**", ".github/workflows/readme.yml"]

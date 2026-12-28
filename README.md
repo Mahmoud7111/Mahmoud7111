@@ -8,5 +8,5 @@
     <a href="https://github.com/Mahmoud7111/MIU-Guide">MIU Guide</a> ·
     <a href="https://github.com/Mahmoud7111/E-Commerce-Application">E-Commerce app</a>
   </p>
-  <img src="assets/profile.svg" width="100%" alt="Mahmoud Sayed: AI student at MIU and full-stack web developer intern at El Zatuna. GitHub stats, projects, toolbox, activity and latest commits.">
+  <img src="assets/profile.svg" width="100%" alt="Mahmoud Sayed: AI student at MIU and full-stack web developer. GitHub stats, projects, toolbox, activity and latest commits.">
 </div>
