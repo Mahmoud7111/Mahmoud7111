@@ -6,6 +6,9 @@ on:
     paths: ["scripts/**", ".github/workflows/readme.yml"]
 permissions:
   contents: write
+concurrency:
+  group: profile-readme
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -20,4 +23,4 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add assets/profile.svg
-          git diff --cached --quiet || (git commit -m "chore: rebuild profile card" && git push)
+          git diff --cached --quiet || (git commit -m "chore: rebuild profile card" && git pull --rebase -X theirs origin main && git push)
